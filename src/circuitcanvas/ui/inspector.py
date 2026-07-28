@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from circuitcanvas.domain.components import Component
 
-from .formatting import BASE_UNITS, format_component_value, parse_quantity
+from .formatting import BASE_UNITS, format_component_value, format_si, parse_quantity
 
 _UNITS = {
     "resistor": {"Ω": 1.0, "kΩ": 1e3, "MΩ": 1e6},
@@ -30,6 +30,13 @@ _RANGES = {
     "resistor": (0.1, 10e6),
     "capacitor": (1e-12, 1.0),
     "inductor": (1e-6, 100.0),
+}
+#: Typed values may go beyond the slider, but not so far that the ideal circuit
+#: produces meaningless currents or an ill-conditioned solve.
+_TYPED_LIMITS = {
+    "resistor": (1e-3, 1e9),
+    "capacitor": (1e-15, 10.0),
+    "inductor": (1e-9, 1e3),
 }
 
 
@@ -210,6 +217,13 @@ class ComponentInspector(QWidget):
         value = parsed.value if parsed.scaled else parsed.value * factor
         if value <= 0:
             self.error_label.setText("The value must be greater than zero.")
+            return
+        low, high = _TYPED_LIMITS[kind]
+        if not low <= value <= high:
+            unit = BASE_UNITS[kind]
+            self.error_label.setText(
+                f"Pick a value between {format_si(low, unit)} and {format_si(high, unit)}."
+            )
             return
         self.error_label.clear()
         if parsed.scaled:

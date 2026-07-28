@@ -31,7 +31,7 @@ def resolve_settings(settings: SimulationSettings, system: MNASystem) -> Simulat
     """Replace the span with one fitted to the circuit when automatic spans are on."""
     if not settings.auto_duration:
         return settings
-    span = estimate_time_span(system)
+    span = estimate_time_span(system, settings.samples)
     return settings if span is None else replace(settings, duration=span)
 
 
