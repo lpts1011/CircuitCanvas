@@ -51,7 +51,13 @@ def _stamp_incidence(
 
 def assemble(snapshot: CircuitSnapshot) -> MNASystem:
     ground = snapshot.source.node_b
-    node_names = sorted(node for node in snapshot.nodes if node != ground)
+    # Only nodes that touch the battery or a component carry an equation. A spare
+    # ring of wire joined to nothing has no element to fix its voltage, and keeping
+    # it would make the whole system singular.
+    used = {snapshot.source.node_a, snapshot.source.node_b}
+    for component in snapshot.components:
+        used.update((component.node_a, component.node_b))
+    node_names = sorted(node for node in snapshot.nodes if node != ground and node in used)
     node_indices = {node: index for index, node in enumerate(node_names)}
     inductors = [component for component in snapshot.components if isinstance(component, Inductor)]
     source_index = len(node_names)

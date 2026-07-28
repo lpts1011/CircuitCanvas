@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -161,12 +162,38 @@ def circuit_from_dict(payload: Mapping[str, Any]) -> Circuit:
             ),
             default=len(circuit.junctions),
         )
+        _check_wiring(circuit)
         circuit.revision = 0
         return circuit
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         if isinstance(exc, CircuitFileError):
             raise
         raise CircuitFileError(f"Malformed circuit file: {exc}") from exc
+
+
+def _check_wiring(circuit: Circuit) -> None:
+    """Reject wires that end at a part or junction the file does not define.
+
+    Such a file would load, then fail later when the circuit is drawn or solved,
+    after the previous circuit had already been closed.
+    """
+    for wire in circuit.wires.values():
+        for endpoint in (wire.start, wire.end):
+            if isinstance(endpoint, JunctionRef):
+                if endpoint.junction_id not in circuit.junctions:
+                    raise ValueError(
+                        f"wire {wire.id} ends at junction {endpoint.junction_id}, "
+                        "which is not in the file"
+                    )
+            else:
+                try:
+                    circuit.assert_endpoint(endpoint)
+                except (KeyError, ValueError) as exc:
+                    raise ValueError(
+                        f"wire {wire.id} ends at {endpoint.owner_id}, which is not in the file"
+                    ) from exc
+    # Deriving the electrical nodes is what the app does first with a loaded circuit.
+    circuit.snapshot()
 
 
 def _synthesize_legacy_wiring(circuit: Circuit) -> None:
@@ -193,10 +220,23 @@ def _synthesize_legacy_wiring(circuit: Circuit) -> None:
 
 
 def save_circuit(path: str | Path, circuit: Circuit) -> None:
-    Path(path).write_text(
-        json.dumps(circuit_to_dict(circuit), indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    """Write the file in full beside the target, then swap it in.
+
+    A crash or full disk mid-save then leaves the previous version intact
+    instead of a truncated file.
+    """
+    target = Path(path)
+    text = json.dumps(circuit_to_dict(circuit), indent=2, sort_keys=True) + "\n"
+    temporary = target.with_name(f".{target.name}.saving")
+    try:
+        with open(temporary, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def load_circuit(path: str | Path) -> Circuit:

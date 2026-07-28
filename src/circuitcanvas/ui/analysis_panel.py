@@ -13,12 +13,14 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
+from PySide6.QtGui import QPainter, QPaintEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QSizePolicy,
     QStackedWidget,
     QTableView,
     QToolButton,
@@ -35,7 +37,8 @@ _INVALID_INDEX = QModelIndex()
 
 
 class TransientTableModel(QAbstractTableModel):
-    HEADERS = ("Time (s)", "Voltage (V)", "Current (A)", "Power (W)", "Energy (J)")
+    HEADERS = ("Time", "Voltage", "Current", "Power", "Energy")
+    UNITS = ("s", "V", "A", "W", "J")
 
     def __init__(self) -> None:
         super().__init__()
@@ -59,7 +62,8 @@ class TransientTableModel(QAbstractTableModel):
     ) -> object | None:
         if not index.isValid() or role != Qt.ItemDataRole.DisplayRole:
             return None
-        return f"{float(self._columns[index.column()][index.row()]):.6g}"
+        value = float(self._columns[index.column()][index.row()])
+        return format_si(value, self.UNITS[index.column()], digits=6)
 
     def headerData(
         self,
@@ -70,6 +74,30 @@ class TransientTableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
             return self.HEADERS[section]
         return cast(object, super().headerData(section, orientation, role))
+
+
+class _ElidedLabel(QLabel):
+    """A one-line label that ends in "…" when narrower than its text; the tooltip has it all."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(40)
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt naming
+        super().setText(text)
+        self.setToolTip(text)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt naming
+        del event
+        painter = QPainter(self)
+        painter.setFont(self.font())
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        rect = self.contentsRect()
+        elided = self.fontMetrics().elidedText(
+            self.text(), Qt.TextElideMode.ElideRight, rect.width()
+        )
+        painter.drawText(rect, int(self.alignment()), elided)
 
 
 def _styled_plot(plot: pg.PlotItem, label: str, units: str, color: str) -> None:
@@ -116,14 +144,15 @@ class AnalysisPanel(QWidget):
         header.setSpacing(8)
         titles = QVBoxLayout()
         titles.setSpacing(0)
-        self.title = QLabel("Over time")
+        self.title = _ElidedLabel("Over time")
         self.title.setObjectName("sectionTitle")
-        self.metrics = QLabel("")
+        self.metrics = _ElidedLabel("")
         self.metrics.setObjectName("muted")
         titles.addWidget(self.title)
         titles.addWidget(self.metrics)
-        header.addLayout(titles)
-        header.addStretch()
+        # The titles take the free width and shorten with "…" on a narrow window,
+        # instead of pushing the buttons off or being cut mid-word.
+        header.addLayout(titles, 1)
 
         self.graphs_button = QToolButton()
         self.graphs_button.setText("Graphs")
@@ -168,6 +197,8 @@ class AnalysisPanel(QWidget):
         self.body.addWidget(self.placeholder)
 
         self.plots = pg.GraphicsLayoutWidget()
+        # Two plots stay readable even when the window is small.
+        self.plots.setMinimumHeight(170)
         self.plots.setBackground("w")
         self.plots.ci.setSpacing(4)
         self.voltage_plot = self.plots.addPlot(row=0, col=0)
@@ -298,8 +329,10 @@ class AnalysisPanel(QWidget):
             self.span_edit.setStyleSheet(f"border:1px solid {DANGER}")
             self.span_edit.setToolTip("Could not read that time. Try 50 ms, 2 s or 200u.")
             return
-        # A bare number keeps the unit that was on screen ("50" after "25 ms" is 50 ms).
-        seconds = parsed.value if parsed.scaled else parsed.value * self._display_factor()
+        # A bare number keeps the unit that was on screen ("50" after "25 ms" is 50 ms),
+        # but scientific notation such as 2e-1 is already in seconds.
+        in_seconds = parsed.scaled or "e" in text.lower()
+        seconds = parsed.value if in_seconds else parsed.value * self._display_factor()
         seconds = min(self.MAX_SPAN_S, max(self.MIN_SPAN_S, seconds))
         self.show_time_span(seconds, auto=False)
         self.manual_span_requested.emit(seconds)
