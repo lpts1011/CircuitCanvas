@@ -201,9 +201,8 @@ class DetailsPanel(QWidget):
         kind = component.kind.value
         self.component_symbol.setPixmap(component_icon(kind).pixmap(QSize(40, 18)))
         self.component_name.setText(component.id)
-        self.component_kind.setText(
-            f"{KIND_NAMES[kind]} · {format_component_value(kind, component.value)}"
-        )
+        value = format_component_value(kind, component.value)
+        self.component_kind.setText(f"{KIND_NAMES[kind]} · {value}" if value else KIND_NAMES[kind])
         self.stack.setCurrentIndex(1)
 
     # ----- Readings -----------------------------------------------------------------

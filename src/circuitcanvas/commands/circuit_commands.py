@@ -6,9 +6,11 @@ from collections import defaultdict
 from collections.abc import Callable, Hashable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from typing import Literal
 
 from circuitcanvas.domain.circuit import Circuit, SimulationSettings
 from circuitcanvas.domain.components import (
+    Battery,
     Component,
     ComponentKind,
     VoltageSource,
@@ -23,6 +25,12 @@ _PREFIX = {
     ComponentKind.RESISTOR: "R",
     ComponentKind.CAPACITOR: "C",
     ComponentKind.INDUCTOR: "L",
+    ComponentKind.LAMP: "LP",
+    ComponentKind.BATTERY: "B",
+    ComponentKind.AMMETER: "A",
+    # "V" would clash with the main battery, V1.
+    ComponentKind.VOLTMETER: "VM",
+    ComponentKind.SWITCH: "S",
 }
 
 
@@ -614,17 +622,27 @@ class CircuitCommandStack:
         start_route: tuple[Point, ...],
         end_route: tuple[Point, ...],
     ) -> None:
-        """Swap one wire for wire → component → wire, keeping both original ends."""
+        """Swap one wire for wire → component → wire, keeping both original ends.
+
+        A battery is turned round so its + end faces where the wire goes. Wires run
+        on from the main battery's + end as a loop is built, so the new battery then
+        adds to it instead of working against it (rotate it twice to reverse it).
+        """
+        first: Literal["a", "b"] = "a"
+        second: Literal["a", "b"] = "b"
+        if isinstance(self.circuit.components[component_id], Battery):
+            first, second = "b", "a"
+            rotation += 180
         self.circuit.positions[component_id] = position
         self.circuit.rotations[component_id] = rotation % 360
         del self.circuit.wires[original.id]
         start_wire_id = self.circuit.next_wire_id()
         end_wire_id = self.circuit.next_wire_id()
         self.circuit.wires[start_wire_id] = Wire(
-            start_wire_id, original.start, TerminalRef(component_id, "a"), start_route
+            start_wire_id, original.start, TerminalRef(component_id, first), start_route
         )
         self.circuit.wires[end_wire_id] = Wire(
-            end_wire_id, TerminalRef(component_id, "b"), original.end, end_route
+            end_wire_id, TerminalRef(component_id, second), original.end, end_route
         )
         self.circuit.touch()
 

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import (
     QGraphicsObject,
     QGraphicsSceneMouseEvent,
@@ -11,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from circuitcanvas.domain.components import Component
+from circuitcanvas.domain.components import Component, Lamp, Switch
 from circuitcanvas.domain.wiring import TerminalRef
 
 from .formatting import format_component_value, format_si
@@ -19,14 +21,17 @@ from .icons import draw_component_symbol
 from .theme import (
     ACCENT,
     COMPONENT_COLORS,
+    CURRENT,
     CURRENT_BG,
     CURRENT_TEXT,
     DANGER,
     DANGER_BG,
     INFO_BG,
     KIND_NAMES,
+    LAMP_GLOW,
     TEXT,
     TEXT_MUTED,
+    VOLTAGE,
     VOLTAGE_BG,
     VOLTAGE_TEXT,
 )
@@ -117,7 +122,7 @@ class GuideItem(QGraphicsObject):
     HEIGHT = 118.0
     LINES = (
         ("Start here", True),
-        ("1   Click Resistor, Capacitor or Inductor on the left, or drag one onto a wire.", False),
+        ("1   Click a part on the left (Resistor, Lamp, …), or drag one onto a wire.", False),
         ("2   Press Play to watch it happen, or drag the time slider at the top.", False),
         ("Need more?  Help ▸ Quick Start Guide, or File ▸ Open Example.", False),
     )
@@ -179,6 +184,8 @@ class ComponentItem(QGraphicsObject):
         self.voltage_text = "—"
         self.current_text = "—"
         self.measurement_text = "V —  ·  I —"
+        #: How brightly a lamp shines, 0 to 1.
+        self.glow = 0.0
         # Equation highlight is separate from selection so it never changes
         # what Delete or Rotate act on.
         self.highlighted = False
@@ -196,9 +203,17 @@ class ComponentItem(QGraphicsObject):
             | QGraphicsObject.GraphicsItemFlag.ItemSendsGeometryChanges
         )
         self.setCursor(Qt.CursorShape.SizeAllCursor)
+        if isinstance(component, Switch):
+            action = "double-click to open or close it"
+        elif component.kind.value in ("ammeter", "voltmeter"):
+            action = "click to see its reading"
+        else:
+            action = "double-click to edit the value"
         self.setToolTip(
-            f"{KIND_NAMES[component.kind.value]} {component.id}: drag to move · "
-            "double-click to edit the value · right-click for more"
+            f"{KIND_NAMES[component.kind.value]} {component.id}: drag to move · {action} · "
+            "right-click for more\n\n"
+            "Signs: its voltage is the + end minus the − end, and its current is\n"
+            "positive when it flows the way the small orange arrow points."
         )
 
     @property
@@ -232,13 +247,28 @@ class ComponentItem(QGraphicsObject):
         self.voltage_text = format_si(voltage, "V")
         self.current_text = format_si(current, "A")
         self.measurement_text = f"{self.voltage_text}  ·  {self.current_text}"
+        if isinstance(self.component, Lamp):
+            # Brightness follows power; the square root matches how the eye sees it.
+            share = abs(voltage * current) / Lamp.RATED_POWER
+            self.glow = min(1.0, math.sqrt(share)) if share > 1e-6 else 0.0
         self.update()
 
     def clear_measurement(self) -> None:
         self.voltage_text = "—"
         self.current_text = "—"
         self.measurement_text = "V —  ·  I —"
+        self.glow = 0.0
         self.update()
+
+    @property
+    def shows_voltage(self) -> bool:
+        """An ammeter shows only its current; everything else shows its voltage."""
+        return self.component.kind.value != "ammeter"
+
+    @property
+    def shows_current(self) -> bool:
+        """A voltmeter shows only its voltage; everything else shows its current."""
+        return self.component.kind.value != "voltmeter"
 
     def _card_colors(self) -> tuple[QColor, QPen]:
         _color, background = self.COLORS[self.component.kind.value]
@@ -266,43 +296,71 @@ class ComponentItem(QGraphicsObject):
         symbol = QPen(QColor(color), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         symbol.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(symbol)
-        draw_component_symbol(painter, self.component.kind.value)
+        draw_component_symbol(
+            painter,
+            self.component.kind.value,
+            closed=isinstance(self.component, Switch) and self.component.closed,
+            glow=self.glow,
+            glow_color=LAMP_GLOW,
+            rotation=self.rotation(),
+        )
+        self._paint_current_arrow(painter)
 
         # Text is drawn upright whatever the item's rotation.
         painter.save()
         painter.rotate(-self.rotation())
+        self._paint_polarity(painter)
         if self.vertical:
             self._paint_vertical_labels(painter)
         else:
             self._paint_horizontal_labels(painter)
         painter.restore()
 
+    def _paint_current_arrow(self, painter: QPainter) -> None:
+        """A small arrow on the lead by terminal a: the way positive current flows."""
+        painter.save()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(CURRENT))
+        painter.drawPolygon(QPolygonF([QPointF(-66, 0), QPointF(-75, -5), QPointF(-75, 5)]))
+        painter.restore()
+
+    def _paint_polarity(self, painter: QPainter) -> None:
+        """ "+" by terminal a and "−" by terminal b: what the voltage reading compares.
+
+        The painter is already turned back upright, so the marks are placed where
+        the turned terminals are, and never read as "|" on an upright part.
+        """
+        turn = QTransform().rotate(self.rotation())
+        painter.setPen(QColor(VOLTAGE))
+        painter.setFont(_font(10, bold=True))
+        for text, spot in (("+", QPointF(-74, -13)), ("−", QPointF(74, -13))):
+            center = turn.map(spot)
+            painter.drawText(
+                QRectF(center.x() - 8, center.y() - 8, 16, 16), Qt.AlignmentFlag.AlignCenter, text
+            )
+
     def _paint_horizontal_labels(self, painter: QPainter) -> None:
         painter.setPen(QColor(TEXT))
         painter.setFont(_font(10, bold=True))
         painter.drawText(QRectF(-80, -45, 160, 20), Qt.AlignmentFlag.AlignCenter, self._title())
-        chip_font = _font(9)
+        chips = self._chips()
+        # A meter has one reading: it gets a bigger chip.
+        chip_font = _font(9 if len(chips) > 1 else 11, bold=len(chips) == 1)
         metrics = QFontMetricsF(chip_font)
-        voltage_width = metrics.horizontalAdvance(self.voltage_text) + 12
-        current_width = metrics.horizontalAdvance(self.current_text) + 12
+        widths = [metrics.horizontalAdvance(text) + 12 for text, _fill, _color in chips]
         gap = 6.0
-        left = -(voltage_width + gap + current_width) / 2
-        _draw_chip(
-            painter,
-            QPointF(left + voltage_width / 2, 33),
-            self.voltage_text,
-            VOLTAGE_BG,
-            VOLTAGE_TEXT,
-            chip_font,
-        )
-        _draw_chip(
-            painter,
-            QPointF(left + voltage_width + gap + current_width / 2, 33),
-            self.current_text,
-            CURRENT_BG,
-            CURRENT_TEXT,
-            chip_font,
-        )
+        left = -(sum(widths) + gap * (len(chips) - 1)) / 2
+        for (text, fill, color), width in zip(chips, widths, strict=True):
+            _draw_chip(painter, QPointF(left + width / 2, 33), text, fill, color, chip_font)
+            left += width + gap
+
+    def _chips(self) -> list[tuple[str, str, str]]:
+        chips = []
+        if self.shows_voltage:
+            chips.append((self.voltage_text, VOLTAGE_BG, VOLTAGE_TEXT))
+        if self.shows_current:
+            chips.append((self.current_text, CURRENT_BG, CURRENT_TEXT))
+        return chips
 
     def _paint_vertical_labels(self, painter: QPainter) -> None:
         # Terminals sit at the top and bottom, so labels go beside the symbol:
@@ -315,15 +373,15 @@ class ComponentItem(QGraphicsObject):
         painter.setFont(_font(9))
         value = format_component_value(self.component.kind.value, self.component.value)
         painter.drawText(QRectF(-66, -10, 50, 18), right, value)
-        chip_font = _font(8)
-        _draw_chip(
-            painter, QPointF(40, -12), self.voltage_text, VOLTAGE_BG, VOLTAGE_TEXT, chip_font
-        )
-        _draw_chip(painter, QPointF(40, 12), self.current_text, CURRENT_BG, CURRENT_TEXT, chip_font)
+        chips = self._chips()
+        chip_font = _font(8 if len(chips) > 1 else 10, bold=len(chips) == 1)
+        spots = (-12.0, 12.0) if len(chips) > 1 else (0.0,)
+        for (text, fill, color), y in zip(chips, spots, strict=True):
+            _draw_chip(painter, QPointF(40, y), text, fill, color, chip_font)
 
     def _title(self) -> str:
         value = format_component_value(self.component.kind.value, self.component.value)
-        return f"{self.component.id} · {value}"
+        return f"{self.component.id} · {value}" if value else self.component.id
 
     def mouseReleaseEvent(self, event: QGraphicsSceneMouseEvent) -> None:
         super().mouseReleaseEvent(event)

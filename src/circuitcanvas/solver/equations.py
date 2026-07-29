@@ -9,7 +9,17 @@ from typing import Literal
 import numpy as np
 
 from circuitcanvas.domain.circuit import CircuitSnapshot
-from circuitcanvas.domain.components import Capacitor, Inductor, Resistor
+from circuitcanvas.domain.components import (
+    Ammeter,
+    Battery,
+    Capacitor,
+    Inductor,
+    Lamp,
+    Resistor,
+    Switch,
+    Voltmeter,
+    conducts,
+)
 
 from .mna import assemble
 from .results import SimulationResult
@@ -43,6 +53,9 @@ class _Edge:
     node_b: str
     voltage: float
     current: float
+    #: False for a voltmeter or open switch: it belongs in loops, but no current
+    #: law needs a term that is always zero.
+    conducts: bool = True
 
 
 def _signed_expression(terms: list[tuple[int, str]]) -> str:
@@ -97,6 +110,7 @@ def _edges(snapshot: CircuitSnapshot, result: SimulationResult, index: int) -> l
                 component.node_b,
                 algebraic_value(branch.voltage),
                 current,
+                conducts(component),
             )
         )
     return edges
@@ -107,6 +121,7 @@ def _kcl_lines(snapshot: CircuitSnapshot, edges: list[_Edge]) -> tuple[EquationL
     ground = snapshot.source.node_b
     # A spare ring of wire that touches neither the battery nor a component has no
     # current law worth stating ("0 = 0"); the solver leaves it out too.
+    edges = [edge for edge in edges if edge.conducts]
     touched = {node for edge in edges for node in (edge.node_a, edge.node_b)}
     nodes = (node for node in snapshot.nodes if node != ground and node in touched)
     for number, node in enumerate(nodes, start=1):
@@ -226,10 +241,23 @@ def _law_lines(
         branch = result.branches[component.id]
         voltage = float(branch.voltage[index])
         current = float(branch.current[index])
-        if isinstance(component, Resistor):
+        if isinstance(component, Resistor | Lamp):
             symbolic = f"V_{component.id} = {component.id}·I_{component.id}"
             residual = voltage - component.resistance * current
             substituted = f"{voltage:.6g} V = {component.resistance:.6g} Ω · {current:.6g} A"
+        elif isinstance(component, Battery):
+            emf = component.voltage if index > 0 else 0.0
+            symbolic = f"V_{component.id} = E_{component.id}"
+            residual = voltage - emf
+            substituted = f"{voltage:.6g} V = {emf:.6g} V"
+        elif isinstance(component, Ammeter) or (isinstance(component, Switch) and component.closed):
+            symbolic = f"V_{component.id} = 0"
+            residual = voltage if component.node_a != component.node_b else 0.0
+            substituted = f"{voltage:.6g} V = 0"
+        elif isinstance(component, Voltmeter | Switch):
+            symbolic = f"I_{component.id} = 0"
+            residual = current
+            substituted = f"{current:.6g} A = 0"
         elif isinstance(component, Capacitor):
             symbolic = f"I_{component.id} = {component.id}·dv_{component.id}/dt"
             derivative = float(branch.voltage[index] - branch.voltage[previous]) / dt
@@ -269,6 +297,14 @@ def _differential_text(snapshot: CircuitSnapshot) -> str:
             lines.append(f"i_{component.id}(t) = {component.id}·dv_{component.id}/dt")
         elif isinstance(component, Inductor):
             lines.append(f"v_{component.id}(t) = {component.id}·di_{component.id}/dt")
+        elif isinstance(component, Lamp):
+            lines.append(f"v_{component.id}(t) = {component.id}·i_{component.id}(t)")
+        elif isinstance(component, Battery):
+            lines.append(f"v_{component.id}(t) = E_{component.id} for t > 0")
+        elif isinstance(component, Ammeter) or (isinstance(component, Switch) and component.closed):
+            lines.append(f"v_{component.id}(t) = 0")
+        elif isinstance(component, Voltmeter | Switch):
+            lines.append(f"i_{component.id}(t) = 0")
     return "\n".join(lines)
 
 

@@ -164,10 +164,73 @@ def icon(name: str, color: str = TEXT_SECONDARY, size: int = 24) -> QIcon:
     return QIcon(pixmap)
 
 
-def draw_component_symbol(painter: QPainter, kind: str, width: float = 124.0) -> None:
-    """Draw a resistor, capacitor, or inductor symbol centred on the origin."""
+def _meter(painter: QPainter, half: float, letter: str, rotation: float) -> None:
+    painter.drawLine(QPointF(-half, 0), QPointF(-20, 0))
+    painter.drawLine(QPointF(20, 0), QPointF(half, 0))
+    painter.save()
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawEllipse(QPointF(0, 0), 20, 20)
+    font = QFont()
+    font.setPixelSize(22)
+    font.setBold(True)
+    painter.setFont(font)
+    # The letter stays upright whatever way the part is turned.
+    painter.rotate(-rotation)
+    painter.drawText(QRectF(-20, -20, 40, 40), Qt.AlignmentFlag.AlignCenter, letter)
+    painter.restore()
+
+
+def draw_component_symbol(
+    painter: QPainter,
+    kind: str,
+    width: float = 124.0,
+    *,
+    closed: bool = False,
+    glow: float = 0.0,
+    glow_color: str = "#facc15",
+    rotation: float = 0.0,
+) -> None:
+    """Draw a part's schematic symbol centred on the origin, terminal a on the left.
+
+    ``closed`` sets a switch's lever; ``glow`` (0 to 1) lights a lamp; ``rotation``
+    is how far the part is turned, so a meter's letter can stay upright.
+    """
     half = width / 2
-    if kind == "capacitor":
+    if kind == "lamp":
+        painter.drawLine(QPointF(-half, 0), QPointF(-18, 0))
+        painter.drawLine(QPointF(18, 0), QPointF(half, 0))
+        painter.save()
+        if glow > 0.0:
+            halo = QColor(glow_color)
+            halo.setAlphaF(min(1.0, 0.25 + 0.75 * glow))
+            painter.setBrush(halo)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(QPointF(0, 0), 18 + 10 * glow, 18 + 10 * glow)
+        painter.restore()
+        painter.drawEllipse(QPointF(0, 0), 18, 18)
+        painter.drawLine(QPointF(-12.7, -12.7), QPointF(12.7, 12.7))
+        painter.drawLine(QPointF(-12.7, 12.7), QPointF(12.7, -12.7))
+    elif kind == "battery":
+        # Long plate +, short plate −; terminal a (left) is the + end.
+        painter.drawLine(QPointF(-half, 0), QPointF(-7, 0))
+        painter.drawLine(QPointF(-7, -20), QPointF(-7, 20))
+        painter.drawLine(QPointF(7, -10), QPointF(7, 10))
+        painter.drawLine(QPointF(7, 0), QPointF(half, 0))
+    elif kind in ("ammeter", "voltmeter"):
+        _meter(painter, half, "A" if kind == "ammeter" else "V", rotation)
+    elif kind == "switch":
+        painter.drawLine(QPointF(-half, 0), QPointF(-22, 0))
+        painter.drawLine(QPointF(22, 0), QPointF(half, 0))
+        painter.save()
+        painter.setBrush(painter.pen().color())
+        painter.drawEllipse(QPointF(-22, 0), 3, 3)
+        painter.drawEllipse(QPointF(22, 0), 3, 3)
+        painter.restore()
+        if closed:
+            painter.drawLine(QPointF(-22, 0), QPointF(22, 0))
+        else:
+            painter.drawLine(QPointF(-22, 0), QPointF(18, -18))
+    elif kind == "capacitor":
         painter.drawLine(QPointF(-8, -12), QPointF(-8, 12))
         painter.drawLine(QPointF(8, -12), QPointF(8, 12))
         painter.drawLine(QPointF(-half, 0), QPointF(-8, 0))

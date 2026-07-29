@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -123,10 +124,11 @@ def circuit_from_dict(payload: Mapping[str, Any]) -> Circuit:
                 float(data["value"]),
             )
             circuit.add_component(component)
-            prefix = component.id[:1]
-            suffix = component.id[1:]
-            if suffix.isdigit():
-                circuit._id_counters[prefix] = max(circuit._id_counters.get(prefix, 0), int(suffix))
+            # Prefixes can be longer than a letter ("LP1", "VM2").
+            named = re.fullmatch(r"([A-Za-z]+)(\d+)", component.id)
+            if named is not None:
+                prefix, number = named[1], int(named[2])
+                circuit._id_counters[prefix] = max(circuit._id_counters.get(prefix, 0), number)
         circuit.positions = {
             str(key): (float(value[0]), float(value[1]))
             for key, value in payload.get("positions", {}).items()

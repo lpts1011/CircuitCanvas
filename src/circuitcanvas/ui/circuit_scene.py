@@ -55,13 +55,20 @@ from .routing import (
     project_to_polyline,
     split_polyline,
 )
-from .theme import DANGER, INFO_TEXT, KIND_NAMES, WARNING_TEXT
+from .theme import DANGER, INFO_TEXT, KIND_NAMES, PALETTE_KINDS, WARNING_TEXT
 from .wire_items import JunctionItem, RouteHandleItem, TerminalItem, WireItem
 
 DEFAULT_VALUES = {
     ComponentKind.RESISTOR: 100.0,
     ComponentKind.CAPACITOR: 47e-6,
     ComponentKind.INDUCTOR: 22e-3,
+    # A 12 Ω lamp shines fully on the 12 V battery (12 W, its rated power).
+    ComponentKind.LAMP: 12.0,
+    ComponentKind.BATTERY: 6.0,
+    ComponentKind.AMMETER: 0.0,
+    ComponentKind.VOLTMETER: 0.0,
+    # A new switch is closed, so adding one never breaks a working circuit.
+    ComponentKind.SWITCH: 1.0,
 }
 
 
@@ -1484,7 +1491,7 @@ class CircuitView(QGraphicsView):
             handle = item
             menu.addAction(icon("trash", DANGER), "Remove bend", lambda: self._delete_only(handle))
         else:
-            for kind in ("resistor", "capacitor", "inductor"):
+            for kind in PALETTE_KINDS:
                 menu.addAction(
                     f"Add {KIND_NAMES[kind].lower()} here",
                     lambda chosen=kind: scene.place_component(chosen, scene_pos),

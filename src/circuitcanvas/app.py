@@ -7,11 +7,12 @@ from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject
+from PySide6.QtCore import QEvent, QObject, QStandardPaths
 from PySide6.QtGui import QColor, QFileOpenEvent, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from .ui.main_window import MainWindow
+from .ui.session_store import SessionStore
 from .ui.theme import ACCENT, STYLESHEET, SURFACE, TEXT, WINDOW
 
 
@@ -62,11 +63,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     instance = QApplication.instance()
     app = instance if isinstance(instance, QApplication) else QApplication(arguments)
     configure_application(app)
-    window = MainWindow()
+    data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+    window = MainWindow(store=SessionStore(Path(data)) if data else None)
     app.installEventFilter(FileOpenHandler(window))
     window.show()
-    for path in paths_from_arguments(arguments)[:1]:
-        window.open_document(path)
+    paths = paths_from_arguments(arguments)[:1]
+    # Unsaved work from a session that ended without closing comes first.
+    if not window.offer_recovery():
+        for path in paths:
+            window.open_document(path)
     return app.exec()
 
 

@@ -26,6 +26,14 @@ S(a,b,y)=
 - A capacitor contributes \(S(a,b,C)\) to the dynamic matrix \(C\).
 - An ideal voltage source adds an incidence row and column to \(G\), with its voltage in \(b\).
 - An inductor adds an incidence row and column to \(G\) and \(-L\) on its auxiliary-current diagonal in the dynamic matrix.
+- A lamp is a resistor: \(S(a,b,1/R)\). Its brightness on screen is \(\min(1, \sqrt{P/12\,\text{W}})\).
+- An extra battery is another ideal voltage source, terminal \(a\) its + end. It switches on at \(t = 0\) with the main battery.
+- An ideal ammeter, and a closed switch, are 0 V sources: an incidence row and column with \(0\) in \(b\). The auxiliary unknown is exactly the current through it, and it adds no resistance.
+- An ideal voltmeter, and an open switch, contribute nothing: no current flows through them. The voltmeter's reading is \(v_a - v_b\); a node reached only through such parts is left out of the system (its voltage reads as 0).
+
+An ammeter or closed switch whose ends a wire already joins is bypassed and left out, since a 0 V source from a node to itself would make the system singular. A loop made only of batteries, ammeters and closed switches has no single solution (an ammeter across a battery is a short circuit; two ideal batteries side by side fight), so the circuit is rejected with a message naming the parts in the loop.
+
+Every reading uses the passive sign convention: voltage is \(v_a - v_b\) and current is positive from \(a\) through the part to \(b\), shown on screen by the + / − marks and the arrow on the lead at \(a\). A battery that supplies energy therefore has a negative current and power.
 
 Ground-node rows and columns are omitted rather than inserted as zero equations.
 
