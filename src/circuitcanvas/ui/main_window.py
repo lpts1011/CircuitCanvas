@@ -343,11 +343,12 @@ class MainWindow(QMainWindow):
         self.center_split.setHandleWidth(1)
         self.center_split.setChildrenCollapsible(False)
         self.center_split.addWidget(self.view)
-        self.analysis.setMinimumHeight(230)
+        # Two readable plots, their header and the numbers row, even on a 700 px screen.
+        self.analysis.setMinimumHeight(270)
         self.center_split.addWidget(self.analysis)
         self.center_split.setStretchFactor(0, 3)
         self.center_split.setStretchFactor(1, 2)
-        self.center_split.setSizes([500, 320])
+        self.center_split.setSizes([460, 360])
 
         side = QWidget()
         side.setObjectName("sidePanel")
@@ -417,12 +418,10 @@ class MainWindow(QMainWindow):
             return component_id
         # No wire to join (every wire was deleted): put it beside the battery, clear
         # of anything already there, for the student to wire up.
-        x = BATTERY_POSITION[0] + 240.0
-        y = BATTERY_POSITION[1]
-        taken = set(self.circuit.positions.values())
-        while (x, y) in taken:
-            x += 160.0
-        component_id = self.scene.insert_component_at(kind, QPointF(x, y))
+        spot = self.scene.clear_loose_position(
+            QPointF(BATTERY_POSITION[0] + 240.0, BATTERY_POSITION[1])
+        )
+        component_id = self.scene.insert_component_at(kind, spot)
         self.view.show_all_if_hidden()
         return component_id
 
@@ -434,7 +433,25 @@ class MainWindow(QMainWindow):
     def _circuit_changed(self, revision: int) -> None:
         self.circuit = self.scene.circuit
         self._update_title()
+        self._show_recalculating()
         self._request_solve(revision, self.circuit.snapshot())
+
+    def _show_recalculating(self) -> None:
+        """Retire the numbers of the circuit as it was until the edited one is solved.
+
+        Readings, status and playback belong to one circuit; showing R1's current
+        under a just-added C1, or "solved" for a circuit nobody has solved yet,
+        would teach the wrong thing.
+        """
+        if self.current_result is None:
+            return
+        self.current_result = None
+        self._result_snapshot = None
+        self.playback.set_playing(False)
+        self.scene.clear_results()
+        self.details.set_status("info", "Recalculating…")
+        self.details.clear_readings(len(self.circuit.components), "Recalculating…")
+        self.analysis.set_stale("Recalculating…")
 
     def _selection_changed(self, component_id: str) -> None:
         component = self.circuit.components.get(component_id)
