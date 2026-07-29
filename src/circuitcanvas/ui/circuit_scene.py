@@ -313,10 +313,15 @@ class CircuitScene(QGraphicsScene):
         if self.circuit.positions.get(component_id) == (x, y):
             return  # A click, not a move: nothing changed.
         if self.is_unwired(component_id):
-            target = self.nearest_wire(QPointF(x, y), self.SNAP_DISTANCE)
-            if target is not None and self._can_split(target[0]):
+            target = self.join_target(QPointF(x, y), self.SNAP_DISTANCE, exclude=component_id)
+            if target is not None:
                 self.splice_into_wire(component_id, target[0], target[1])
                 return
+            if self.nearest_wire(QPointF(x, y), self.SNAP_DISTANCE) is not None:
+                # No room on that wire: stay loose, but beside it rather than on top
+                # of the battery or a corner.
+                clear = self.clear_loose_position(QPointF(x, y), exclude=component_id)
+                x, y = clear.x(), clear.y()
         self.command_stack.move_component(component_id, (x, y))
         self.rebuild()
         self.circuit_changed.emit(self.circuit.revision)
@@ -325,8 +330,44 @@ class CircuitScene(QGraphicsScene):
         """While a loose component is dragged, light up the wire it would join."""
         if not self.is_unwired(item.component.id):
             return
-        target = self.nearest_wire(item.scenePos(), self.SNAP_DISTANCE)
-        self.set_drop_highlight(target[0] if target is not None else None)
+        self.set_drop_highlight(
+            self.joinable_wire(item.scenePos(), self.SNAP_DISTANCE, exclude=item.component.id)
+        )
+
+    def joinable_wire(
+        self, position: QPointF, tolerance: float, *, exclude: str | None = None
+    ) -> str | None:
+        """The wire a component dropped at ``position`` would join, or None.
+
+        Only a wire with room for the whole card lights up, so the highlight never
+        promises a join that would end up as a loose component.
+        """
+        target = self.join_target(position, tolerance, exclude=exclude)
+        return None if target is None else target[0]
+
+    def join_target(
+        self, position: QPointF, tolerance: float, *, exclude: str | None = None
+    ) -> tuple[str, QPointF] | None:
+        """The wire within ``tolerance`` that a dropped card joins, and where it sits.
+
+        Every wire in reach is tried, so a drop on a corner joins whichever of the two
+        wires meeting there has room for the card, at the spot nearest the drop.
+        """
+        point = (position.x(), position.y())
+        best: tuple[float, str, QPointF] | None = None
+        for wire_id, item in self.wire_items.items():
+            polyline = tuple((p.x(), p.y()) for p in item.polyline_points())
+            if len(polyline) < 2 or not self._can_split(wire_id):
+                continue
+            if math.dist(point, project_to_polyline(point, polyline)) > tolerance:
+                continue
+            spot = self.fitting_spot(wire_id, position, exclude=exclude)
+            if spot is None:
+                continue
+            distance = math.dist(point, (spot.x(), spot.y()))
+            if best is None or distance < best[0]:
+                best = (distance, wire_id, spot)
+        return None if best is None else (best[1], best[2])
 
     def _junction_moved(self, junction_id: str, x: float, y: float) -> None:
         candidates = []
@@ -416,11 +457,77 @@ class CircuitScene(QGraphicsScene):
     def place_component(
         self, kind: ComponentKind | str, position: QPointF, tolerance: float | None = None
     ) -> str:
-        """Drop a new component: into the nearest wire if close enough, else loose."""
-        target = self.nearest_wire(position, self.SNAP_DISTANCE if tolerance is None else tolerance)
-        if target is not None and self._can_split(target[0]):
+        """Drop a new component: into the nearest wire if it fits there, else loose.
+
+        A drop near a wire's end (beside the battery, at a corner or junction) joins
+        the wire only where the whole card fits; where it cannot, the component stays
+        loose on clear canvas instead of covering the battery or a corner.
+        """
+        reach = self.SNAP_DISTANCE if tolerance is None else tolerance
+        target = self.join_target(position, reach)
+        if target is not None:
             return self.insert_component_on_wire(kind, target[0], target[1])
+        if self.nearest_wire(position, reach) is not None:
+            position = self.clear_loose_position(position)
         return self.insert_component_at(kind, position)
+
+    def fitting_spot(
+        self, wire_id: str, position: QPointF, *, exclude: str | None = None
+    ) -> QPointF | None:
+        """The point nearest ``position`` on the wire where a whole card fits, if any.
+
+        The card, its leads included, must not touch the battery, another component
+        or a bend of the wire. ``exclude`` is a component being dragged, which does
+        not get in its own way.
+        """
+        half = self.CARD_LENGTH / 2.0
+        best: tuple[float, QPointF] | None = None
+        for length, horizontal, stretch_wire, middle in self._free_stretches(exclude=exclude):
+            if stretch_wire != wire_id or length < self.CARD_LENGTH - 1e-6:
+                continue
+            # The card's centre may sit anywhere that keeps both ends inside the stretch.
+            room = length / 2.0 - half
+            if horizontal:
+                x = min(max(position.x(), middle.x() - room), middle.x() + room)
+                candidate = QPointF(x, middle.y())
+            else:
+                y = min(max(position.y(), middle.y() - room), middle.y() + room)
+                candidate = QPointF(middle.x(), y)
+            distance = math.dist((candidate.x(), candidate.y()), (position.x(), position.y()))
+            if best is None or distance < best[0]:
+                best = (distance, candidate)
+        return None if best is None else best[1]
+
+    def clear_loose_position(
+        self, position: QPointF, *, exclude: str | None = None, step: float = 24.0
+    ) -> QPointF:
+        """The spot nearest ``position`` where a flat card covers no part or wire."""
+
+        def clear(center: QPointF) -> bool:
+            card = self._card_rect_at((center.x(), center.y()), 0).adjusted(-12, -12, 12, 12)
+            if any(card.intersects(rect) for rect in self._card_rects(exclude=exclude)):
+                return False
+            for item in self.wire_items.values():
+                points = item.polyline_points()
+                for start, end in zip(points, points[1:], strict=False):
+                    if card.intersects(QRectF(start, end).normalized().adjusted(-1, -1, 1, 1)):
+                        return False
+            return True
+
+        # Search outwards ring by ring; the first clear spot is the nearest one.
+        for ring in range(0, 40):
+            offsets = [
+                (dx, dy)
+                for dx in range(-ring, ring + 1)
+                for dy in range(-ring, ring + 1)
+                if max(abs(dx), abs(dy)) == ring
+            ]
+            offsets.sort(key=lambda offset: (offset[0] ** 2 + offset[1] ** 2, offset[1], offset[0]))
+            for dx, dy in offsets:
+                candidate = QPointF(position.x() + dx * step, position.y() + dy * step)
+                if clear(candidate):
+                    return candidate
+        return position
 
     def _can_split(self, wire_id: str) -> bool:
         """Whether a wire is long enough to have a component put into it."""
@@ -511,13 +618,15 @@ class CircuitScene(QGraphicsScene):
             rects.append(self.battery_item.sceneBoundingRect())
         return rects
 
-    def _free_stretches(self) -> list[tuple[float, bool, str, QPointF]]:
+    def _free_stretches(
+        self, *, exclude: str | None = None
+    ) -> list[tuple[float, bool, str, QPointF]]:
         """Every clear straight run of wire: (length, is horizontal, wire, midpoint).
 
         A run is clear when a component placed anywhere on it would not touch
         another component, the battery, or a corner of the wire.
         """
-        rects = self._card_rects()
+        rects = self._card_rects(exclude=exclude)
         stretches: list[tuple[float, bool, str, QPointF]] = []
         for wire_id, item in self.wire_items.items():
             points = item.polyline_points()
@@ -1488,10 +1597,11 @@ class CircuitView(QGraphicsView):
         event.acceptProposedAction()
         scene = self.scene()
         if isinstance(scene, CircuitScene):
-            target = scene.nearest_wire(
-                self.mapToScene(event.position().toPoint()), self._snap_tolerance()
+            scene.set_drop_highlight(
+                scene.joinable_wire(
+                    self.mapToScene(event.position().toPoint()), self._snap_tolerance()
+                )
             )
-            scene.set_drop_highlight(target[0] if target is not None else None)
 
     def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:
         scene = self.scene()

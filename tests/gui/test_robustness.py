@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPointF, Qt
 
 from circuitcanvas.domain.circuit import Circuit
 from circuitcanvas.domain.serialization import (
@@ -45,19 +45,51 @@ def test_component_dropped_on_a_wire_end_joins_the_wire(qtbot, end: str) -> None
     assert scene.circuit.snapshot().components[0].node_a != (
         scene.circuit.snapshot().components[0].node_b
     )
+    assert not _covers_anything(scene, component_id)
 
 
-def test_loose_component_dragged_onto_a_junction_joins_a_wire(qtbot) -> None:
+def _covers_anything(scene: CircuitScene, component_id: str) -> bool:
+    """Whether a card overlaps the battery, another card or a wire bend."""
+    card = scene.component_items[component_id].sceneBoundingRect()
+    others = scene._card_rects(exclude=component_id)
+    corners = [
+        point for item in scene.wire_items.values() for point in item.polyline_points()[1:-1]
+    ] + [
+        scene._endpoint_position(JunctionRef(junction_id))
+        for junction_id in scene.circuit.junctions
+    ]
+    return any(card.intersects(rect) for rect in others) or any(
+        card.contains(point) for point in corners
+    )
+
+
+@pytest.mark.parametrize("wire_id", ["W1", "W2", "W3"])
+@pytest.mark.parametrize("end", ["start", "end"])
+def test_a_drop_on_any_wire_end_never_covers_the_battery_or_a_corner(
+    qtbot, wire_id: str, end: str
+) -> None:
     scene = CircuitScene(Circuit.starter_loop())
-    loose = scene.insert_component_at("capacitor", scene._endpoint_position(TerminalRef("V1", "a")))
-    loose_far = scene.circuit.positions[loose]
-    scene.command_stack.move_component(loose, (loose_far[0] + 600, loose_far[1] + 600))
-    scene.rebuild()
-    junction = scene.circuit.junctions["J1"].position
+    position = scene._endpoint_position(getattr(scene.circuit.wires[wire_id], end))
 
-    scene._component_moved(loose, *junction)
+    component_id = scene.place_component("resistor", position)
 
-    assert _wired(scene, loose)
+    assert _wired(scene, component_id)
+    assert not _covers_anything(scene, component_id)
+
+
+def test_a_wire_too_short_for_a_card_leaves_the_part_loose_beside_it(qtbot) -> None:
+    scene = CircuitScene(Circuit.starter_loop())
+    # The loop's right-hand side is shorter than a card and its leads.
+    top = scene.circuit.junctions["J1"].position
+    bottom = scene.circuit.junctions["J2"].position
+    middle = QPointF(top[0], (top[1] + bottom[1]) / 2.0)
+
+    component_id = scene.place_component("capacitor", middle)
+
+    assert scene.is_unwired(component_id)
+    assert not _covers_anything(scene, component_id)
+    card = scene.component_items[component_id].sceneBoundingRect()
+    assert not card.contains(middle)
 
 
 # ----- Clicking a palette part with no wires left ------------------------------------
@@ -73,27 +105,76 @@ def test_clicking_a_part_on_a_circuit_without_wires_adds_it(qtbot) -> None:
     second = window.add_component("capacitor")
 
     assert set(window.circuit.components) == {first, second}
-    assert window.circuit.positions[first] != window.circuit.positions[second]
+    first_card = window.scene.component_items[first].sceneBoundingRect()
+    second_card = window.scene.component_items[second].sceneBoundingRect()
+    assert not first_card.intersects(second_card)
+
+
+def test_parts_added_without_wires_are_named_as_unconnected(qtbot) -> None:
+    window = MainWindow(debounce_ms=0)
+    qtbot.addWidget(window)
+    window.scene.command_stack.delete_elements(wire_ids=list(window.circuit.wires))
+    window.scene.rebuild()
+
+    resistor = window.add_component("resistor")
+    qtbot.waitUntil(lambda: resistor in window.details.status_label.text(), timeout=3000)
+
+    assert "isn't connected" in window.details.status_label.text()
+    assert window.scene.component_items[resistor].problem
 
 
 # ----- Edits while an older result is shown ------------------------------------------
 
 
-def test_editing_while_playing_keeps_using_the_solved_circuit(qtbot) -> None:
-    window = MainWindow(debounce_ms=10_000)  # The new solve never arrives in this test.
+def _solved_then_slow(qtbot) -> MainWindow:
+    """A window with a solved circuit whose next solve never arrives in the test."""
+    window = MainWindow(debounce_ms=10_000)
     qtbot.addWidget(window)
     window.controller.timer.setInterval(0)
     window.add_component("resistor")
     qtbot.waitUntil(lambda: window.current_result is not None, timeout=3000)
     window.controller.timer.setInterval(10_000)
+    return window
+
+
+def test_editing_while_playing_does_not_crash(qtbot) -> None:
+    window = _solved_then_slow(qtbot)
     window.playback.set_playing(True)
 
-    capacitor = window.add_component("capacitor")
+    window.add_component("capacitor")
     window._show_time_index(5)  # A playback tick.
     window._refresh_equations()
 
-    assert capacitor not in window.current_result.branches
-    window.playback.set_playing(False)
+    assert window.playback.timer.isActive() is False
+
+
+def test_an_edit_retires_the_old_readings_until_the_new_solve(qtbot) -> None:
+    window = _solved_then_slow(qtbot)
+
+    capacitor = window.add_component("capacitor")
+
+    assert window.scene.selected_component_id() == capacitor
+    assert window.current_result is None
+    assert window.details.voltage_card.value.text() == "—"
+    assert window.details.current_card.value.text() == "—"
+    assert "Recalculating" in window.details.status_label.text()
+    assert "solved" not in window.details.status_label.text()
+    assert window.analysis.is_stale
+    assert window.scene.component_items["R1"].voltage_text == "—"
+
+
+def test_the_new_solve_brings_the_readings_back(qtbot) -> None:
+    window = MainWindow(debounce_ms=0)
+    qtbot.addWidget(window)
+    window.add_component("resistor")
+    qtbot.waitUntil(lambda: window.current_result is not None, timeout=3000)
+
+    capacitor = window.add_component("capacitor")
+    qtbot.waitUntil(lambda: window.current_result is not None, timeout=3000)
+
+    assert capacitor in window.current_result.branches
+    assert not window.analysis.is_stale
+    assert window.details.voltage_card.value.text() != "—"
 
 
 # ----- Background solves of different documents -------------------------------------
@@ -203,6 +284,24 @@ def test_a_disconnected_wire_loop_does_not_stop_the_solve(qtbot) -> None:
 
     resistance = circuit.components[resistor].value
     assert abs(result.branches[resistor].current[-1]) == pytest.approx(12.0 / resistance)
+
+
+def test_a_disconnected_wire_loop_adds_no_empty_current_law(qtbot) -> None:
+    from circuitcanvas.solver.equations import build_equation_report
+
+    scene = CircuitScene(Circuit.starter_loop())
+    scene.add_component_in_series("resistor")
+    circuit = scene.circuit
+    for junction_id, position in (("J7", (0, 0)), ("J8", (50, 0)), ("J9", (0, 50))):
+        circuit.junctions[junction_id] = Junction(junction_id, position)
+    for wire_id, a, b in (("W90", "J7", "J8"), ("W91", "J8", "J9"), ("W92", "J9", "J7")):
+        circuit.wires[wire_id] = Wire(wire_id, JunctionRef(a), JunctionRef(b))
+    snapshot = circuit.snapshot()
+
+    report = build_equation_report(snapshot, simulate(snapshot), -1)
+
+    assert all(line.component_ids for line in report.kcl)
+    assert all(line.symbolic != "0 = 0" for line in report.kcl)
 
 
 # ----- Equation categories -----------------------------------------------------------

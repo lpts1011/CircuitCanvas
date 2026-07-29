@@ -60,8 +60,9 @@ QUICK_START_HTML = (
 <h3>Understanding what you see</h3>
 <ul>
   <li><b>Time span</b>: <i>Auto</i> simulates long enough for capacitors to charge and
-  inductor currents to settle (about five time constants). Type your own value to
-  override it.</li>
+  inductor currents to settle (about five time constants). A circuit that rings for
+  a long time gets a shorter span, so the oscillation stays visible; it may not have
+  settled by the end. Type your own value to override it.</li>
   <li><b>Kirchhoff's laws tab</b>: the current law (KCL) for every junction, the voltage
   law (KVL) for every loop, and each component's own law, with the solved numbers
   filled in. ✓ means the equation balances.</li>
