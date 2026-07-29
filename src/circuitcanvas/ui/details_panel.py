@@ -160,7 +160,8 @@ class DetailsPanel(QWidget):
         self.inspector.heading.hide()
         # The inspector ends in a stretch; inside this page it must not grow.
         self.inspector.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        self.inspector.parallel_button.setText("Parallel copy")
+        # Three buttons share a narrow panel: short labels, the full action in the tooltip.
+        self.inspector.parallel_button.setText("Parallel")
         for button, name, color in (
             (self.inspector.parallel_button, "parallel", TEXT_SECONDARY),
             (self.inspector.rotate_button, "rotate", TEXT_SECONDARY),
@@ -168,6 +169,9 @@ class DetailsPanel(QWidget):
         ):
             button.setIcon(icon(name, color, 16))
             button.setIconSize(QSize(16, 16))
+            # Narrower side padding, so the labels are never clipped on small screens.
+            extra = f"color:{DANGER};" if button is self.inspector.delete_button else ""
+            button.setStyleSheet(f"QPushButton{{padding:6px 5px;{extra}}}")
         layout.addWidget(self.inspector)
 
         layout.addWidget(_title("Readings"))

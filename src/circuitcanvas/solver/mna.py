@@ -18,6 +18,8 @@ from circuitcanvas.domain.components import (
     source_voltage,
 )
 
+from .validation import conducting_networks
+
 FloatArray = NDArray[np.float64]
 
 
@@ -76,17 +78,29 @@ def has_branch_current(component: Component) -> bool:
 
 def assemble(snapshot: CircuitSnapshot) -> MNASystem:
     ground = snapshot.source.node_b
-    # Only nodes that touch the battery or a part that conducts carry an equation.
-    # A spare ring of wire joined to nothing, or a node reached only through a
-    # voltmeter or an open switch, has nothing to fix its voltage, and keeping it
-    # would make the whole system singular.
+    # Only nodes that parts conduct to the battery carry an equation. A spare ring
+    # of wire joined to nothing, or a branch reached only through a voltmeter or an
+    # open switch, has nothing to fix its voltage, and keeping it would make the
+    # whole system singular. Those voltages are filled in after the solve
+    # (see ``unpowered_voltages``).
+    networks = conducting_networks(snapshot)
+    powered = networks.find(snapshot.source.node_a)
     used = {snapshot.source.node_a, snapshot.source.node_b}
     for component in snapshot.components:
         if stamps(component):
             used.update((component.node_a, component.node_b))
-    node_names = sorted(node for node in snapshot.nodes if node != ground and node in used)
+    node_names = sorted(
+        node
+        for node in snapshot.nodes
+        if node != ground and node in used and networks.find(node) == powered
+    )
     node_indices = {node: index for index, node in enumerate(node_names)}
-    branch_parts = [component for component in snapshot.components if has_branch_current(component)]
+    parts = [
+        component
+        for component in snapshot.components
+        if stamps(component) and networks.find(component.node_a) == powered
+    ]
+    branch_parts = [component for component in parts if has_branch_current(component)]
     source_index = len(node_names)
     size = len(node_names) + 1 + len(branch_parts)
     g = np.zeros((size, size), dtype=float)
@@ -104,9 +118,7 @@ def assemble(snapshot: CircuitSnapshot) -> MNASystem:
     source_vector[source_index] = snapshot.source.voltage
 
     next_aux = source_index + 1
-    for component in snapshot.components:
-        if not stamps(component):
-            continue
+    for component in parts:
         if isinstance(component, Resistor | Lamp):
             _stamp_pair(
                 g,

@@ -33,10 +33,14 @@ def export_branch_csv(path: str | Path, result: SimulationResult, component_id: 
 
 
 def export_all_branches_csv(path: str | Path, result: SimulationResult) -> None:
-    """Write one wide table: time, the battery's current and power, then every component."""
+    """Write one wide table: time, the battery's current and power, then every component.
+
+    Like the app, every battery's current is counted out of its + end, so its
+    current and power are positive while it gives energy.
+    """
     component_ids = sorted(result.branches)
-    header = ["time_s", "source_current_a", "source_power_w"]
-    columns = [result.time, result.source_current, result.source_power]
+    header = ["time_s", "battery_current_a", "battery_power_w"]
+    columns = [result.time, -result.source_current, -result.source_power]
     for component_id in component_ids:
         branch = result.branches[component_id]
         header += [

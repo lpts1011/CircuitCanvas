@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QStandardPaths
+from PySide6.QtCore import QEvent, QLockFile, QObject, QStandardPaths
 from PySide6.QtGui import QColor, QFileOpenEvent, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
 
@@ -64,15 +64,37 @@ def main(argv: Sequence[str] | None = None) -> int:
     app = instance if isinstance(instance, QApplication) else QApplication(arguments)
     configure_application(app)
     data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
-    window = MainWindow(store=SessionStore(Path(data)) if data else None)
+    store, lock = session_store(Path(data)) if data else (None, None)
+    window = MainWindow(store=store)
     app.installEventFilter(FileOpenHandler(window))
     window.show()
-    paths = paths_from_arguments(arguments)[:1]
-    # Unsaved work from a session that ended without closing comes first.
-    if not window.offer_recovery():
-        for path in paths:
-            window.open_document(path)
-    return app.exec()
+    # Unsaved work from a session that ended without closing is offered first; a
+    # file the student double-clicked still opens after it (asking to save the
+    # recovered work before replacing it).
+    window.offer_recovery()
+    for path in paths_from_arguments(arguments)[:1]:
+        window.open_document(path)
+    try:
+        return app.exec()
+    finally:
+        if lock is not None:
+            lock.unlock()
+
+
+def session_store(directory: Path) -> tuple[SessionStore, QLockFile | None]:
+    """The store for this copy of the app, and the lock that makes its autosave its own.
+
+    Only the first copy running keeps an autosave: a second one would overwrite the
+    first one's copy, or offer it back while the first is still open.
+    """
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return SessionStore(directory, autosave=False), None
+    lock = QLockFile(str(directory / "session.lock"))
+    if lock.tryLock(0):
+        return SessionStore(directory), lock
+    return SessionStore(directory, autosave=False), None
 
 
 if __name__ == "__main__":

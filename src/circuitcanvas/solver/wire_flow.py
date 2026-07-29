@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 from scipy.linalg import lstsq  # type: ignore[import-untyped]
 
 from circuitcanvas.domain.circuit import CircuitSnapshot
-from circuitcanvas.domain.components import Capacitor
+from circuitcanvas.domain.components import Battery, Capacitor
 from circuitcanvas.domain.wiring import EndpointRef, TerminalRef, Wire
 
 from .results import SimulationResult
@@ -46,6 +46,8 @@ def _terminal_injections(
             if isinstance(component, Capacitor)
             else algebraic_value(branch_current)
         )
+        if isinstance(component, Battery):
+            current = -current  # Batteries report current out of the + end.
         injections[TerminalRef(component.id, "a")] = -current
         injections[TerminalRef(component.id, "b")] = current
     return injections

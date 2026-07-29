@@ -44,7 +44,8 @@ The application does not call an external circuit simulator. Its Python solver a
 - Clean horizontal, vertical, or 45° wire routing—never arbitrary-angle segments
 - Movable components, 90° rotation, route-constrained junctions, and editable wire bends
 - Repeated addition of any practical number of parts: resistors, lamps that glow with their power, capacitors, inductors, extra batteries, switches, and ideal ammeters and voltmeters
-- Meters that behave like the ideal ones in a textbook, with plain-language messages when one is connected the wrong way (an ammeter across a battery, a voltmeter in series)
+- Meters that behave like the ideal ones in a textbook, with plain-language messages when one is connected the wrong way (an ammeter across a battery or across a part, a voltmeter in series)
+- Extra batteries that add to the main one, or work against it after **Reverse + and −**; every battery reads positive current and power while it gives energy
 - Switches that open and close with a double-click; an open switch shows zero current and the whole voltage across its gap
 - A + and − by every part and an arrow on one lead, so the sign of each reading is never a guess
 - Engineering-style value entry (`4.7k`, `10u`, `4k7`, `2.2 MΩ`) and logarithmic sliders
@@ -89,7 +90,7 @@ The solver forms the Modified Nodal Analysis equation
 Gx(t)+C\dot{x}(t)=b(t),
 \]
 
-where the state contains non-ground node voltages and auxiliary currents for the ideal source and inductors. The battery is a step input at \(t=0\), capacitor voltage begins at zero, and inductor current begins at zero.
+where the state contains non-ground node voltages and auxiliary currents for the batteries, inductors, ammeters and closed switches. The battery is a step input at \(t=0\), capacitor voltage begins at zero, and inductor current begins at zero.
 
 The default integrator is the implicit trapezoidal rule:
 
@@ -166,7 +167,7 @@ Running the workflow by hand from the Actions tab builds the apps as downloadabl
 
 ## Current scope
 
-Version 0.4 models one ideal DC source and arbitrary ideal-wire networks of linear R, C, and L components. It intentionally does not claim support for diodes, transistors, dependent or multiple sources, wire resistance, or frequency-domain analysis.
+CircuitCanvas models ideal DC batteries (switched on together at \(t = 0\)) and arbitrary ideal-wire networks of linear resistors, lamps, capacitors and inductors, with ideal ammeters, voltmeters and switches. Batteries have no internal resistance, a lamp's resistance does not change as it heats, and a switch is set before the circuit is solved (it does not flip part-way through). It intentionally does not claim support for diodes, transistors, dependent sources, wire resistance, or frequency-domain analysis.
 
 Current inside a zero-resistance wire loop is not physically unique. CircuitCanvas therefore displays the deterministic minimum-norm wire-flow solution that satisfies every terminal injection and KCL constraint; component currents and all electrical results still come directly from MNA.
 

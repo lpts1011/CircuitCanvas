@@ -26,12 +26,13 @@ sequenceDiagram
     User->>UI: Place, wire, move, rotate, or edit
     UI->>Graph: Execute atomic command
     Graph-->>UI: New revision and snapshot
+    UI->>UI: Same electrics (only moved or rotated)? Keep the result
     UI->>Controller: Request(revision, snapshot)
-    Controller->>Controller: Debounce for 150 ms
+    Controller->>Controller: New generation; debounce for 150 ms
     Controller->>Solver: Simulate immutable snapshot
-    Solver-->>Controller: Result tagged with revision
-    Controller->>Controller: Compare with current revision
-    Controller-->>UI: Apply only when revisions match
+    Solver-->>Controller: Result tagged with its generation
+    Controller->>Controller: Compare with the newest generation
+    Controller-->>UI: Apply only the newest request's result
     UI-->>User: Update labels, plots, table, totals
 ```
 
@@ -54,7 +55,7 @@ All topology, layout, battery-voltage, and simulation-setting edits are stored b
 
 ## Kirchhoff presentation layer
 
-After MNA solves the immutable graph, the equation builder enumerates every non-ground KCL equation, a multigraph fundamental-cycle basis for independent KVL equations, and the R/C/L constitutive laws. Each row carries symbolic text, substituted values, a residual, and the involved IDs so the equation panel can highlight the canvas.
+After MNA solves the immutable graph, the equation builder enumerates every non-ground KCL equation, a multigraph fundamental-cycle basis for independent KVL equations, and each part's own law (Ohm's law for resistors and lamps, the capacitor and inductor laws, \(V = E\) for batteries, \(V = 0\) for ammeters and closed switches, \(I = 0\) for voltmeters and open switches). Each row carries symbolic text, substituted values, a residual, and the involved IDs so the equation panel can highlight the canvas.
 
 The differential view exposes the same circuit as `C x_dot(t) + G x(t) = b(t)` together with the exact unknown vector and matrices used by the numerical solver.
 
@@ -62,7 +63,9 @@ The wire-flow layer solves the ideal-conductor incidence system `Bf = -q` with a
 
 ## Background simulation
 
-`SimulationController` owns a single-shot debounce timer and a `QThreadPool`. Every request replaces the pending snapshot and updates `current_revision`. A worker emits either a `SimulationResult` or a diagnostic. The controller forwards a result only if its revision still equals `current_revision`.
+`SimulationController` owns a single-shot debounce timer and a `QThreadPool`. Every request replaces the pending snapshot and gets a new, ever-increasing generation number. A worker emits either a `SimulationResult` or a diagnostic, tagged with its generation. The controller forwards a result only if it belongs to the newest generation; generations, unlike revisions, never repeat when another document is opened.
+
+Moving, rotating or rerouting changes only the layout. The window compares the edited snapshot's electrical content (battery, parts, nodes, settings) with the solved one, and when they match it keeps the result instead of requesting a solve. Any other edit retires the old readings, equations and time slider at once ("Recalculating…") until the new result arrives.
 
 This prevents two common GUI errors:
 

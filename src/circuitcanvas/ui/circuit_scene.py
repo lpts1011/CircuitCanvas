@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 
 from circuitcanvas.commands.circuit_commands import CircuitCommandStack
 from circuitcanvas.domain.circuit import Circuit
-from circuitcanvas.domain.components import ComponentKind
+from circuitcanvas.domain.components import Battery, ComponentKind
 from circuitcanvas.domain.layout import component_rotation, terminal_offset
 from circuitcanvas.domain.netlist import derive_connectivity
 from circuitcanvas.domain.wiring import EndpointRef, JunctionRef, TerminalRef
@@ -835,9 +835,15 @@ class CircuitScene(QGraphicsScene):
             )
         ]
 
-    def duplicate_parallel(self, component_id: str) -> str:
-        """Add a copy in parallel, stacked next to the original on empty canvas."""
+    def duplicate_parallel(self, component_id: str, kind: ComponentKind | str | None = None) -> str:
+        """Add a copy in parallel, stacked next to the original on empty canvas.
+
+        With ``kind`` the new part is of that kind instead (a voltmeter across a
+        resistor, say), at its default value.
+        """
         component = self.circuit.components[component_id]
+        new_kind = component.kind if kind is None else ComponentKind(kind)
+        new_value = component.value if new_kind is component.kind else DEFAULT_VALUES[new_kind]
         rotation = component_rotation(self.circuit, component_id)
         upright = rotation % 180 == 90
         across = 0 if upright else 1  # Copies stack sideways for upright components.
@@ -864,8 +870,8 @@ class CircuitScene(QGraphicsScene):
         anchor_position = self.circuit.positions[anchor_id]
         new_id = self.command_stack.add_parallel_wired(
             anchor_id,
-            component.kind,
-            component.value,
+            new_kind,
+            new_value,
             new_position,
             rotation,
             octilinear_route(
@@ -955,6 +961,15 @@ class CircuitScene(QGraphicsScene):
         if component_id not in self.circuit.components:
             return
         self.command_stack.rotate_component(component_id)
+        self.rebuild()
+        self.select_only(component_id)
+        self.circuit_changed.emit(self.circuit.revision)
+
+    def reverse_component(self, component_id: str) -> None:
+        """Swap a battery's + and − ends (its wires change terminals, not just the picture)."""
+        if component_id not in self.circuit.components:
+            return
+        self.command_stack.reverse_component(component_id)
         self.rebuild()
         self.select_only(component_id)
         self.circuit_changed.emit(self.circuit.revision)
@@ -1462,6 +1477,8 @@ class CircuitView(QGraphicsView):
                 icon("edit"), "Edit value…", lambda: self.edit_requested.emit(component_id)
             )
             menu.addAction(icon("rotate"), "Rotate", lambda: scene.rotate_component(component_id))
+            if isinstance(item.component, Battery):
+                menu.addAction("Reverse + and −", lambda: scene.reverse_component(component_id))
             menu.addAction(
                 icon("parallel"),
                 "Add parallel copy",

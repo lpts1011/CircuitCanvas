@@ -4,7 +4,7 @@ import pytest
 
 from circuitcanvas.commands.circuit_commands import CircuitCommandStack, add_parallel, insert_series
 from circuitcanvas.domain.circuit import Circuit, SimulationSettings
-from circuitcanvas.domain.components import ComponentKind
+from circuitcanvas.domain.components import ComponentKind, Lamp
 from circuitcanvas.domain.serialization import (
     CircuitFileError,
     circuit_from_dict,
@@ -35,8 +35,19 @@ def test_circuit_round_trip_preserves_topology_values_and_layout(tmp_path) -> No
 
 
 def test_schema_version_error_is_explicit() -> None:
-    with pytest.raises(CircuitFileError, match="version 99.*version 2"):
+    with pytest.raises(CircuitFileError, match="newer version of CircuitCanvas"):
         circuit_from_dict({"schema_version": 99})
+    with pytest.raises(CircuitFileError, match="version 0.*versions 1 to 3"):
+        circuit_from_dict({"schema_version": 0})
+
+
+def test_files_with_new_parts_are_version_3_and_others_stay_readable_by_0_4() -> None:
+    circuit = Circuit.starter_loop()
+    assert circuit_to_dict(circuit)["schema_version"] == 2
+    circuit.add_component(Lamp("LP1", "n_pos", "n_neg", 12.0))
+    payload = circuit_to_dict(circuit)
+    assert payload["schema_version"] == 3
+    assert "LP1" in circuit_from_dict(payload).components
 
 
 def test_serialized_payload_does_not_include_computed_results() -> None:
