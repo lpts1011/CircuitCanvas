@@ -43,6 +43,30 @@ EXAMPLES: tuple[Example, ...] = (
         "RLC ringing (underdamped)",
         "Energy swings between L and C while the resistor slowly damps the oscillation.",
     ),
+    Example(
+        "lamps-series-parallel.json",
+        "Lamps in series and parallel",
+        "LP1 takes the whole current; LP2 and LP3 share it, so each glows more dimly. "
+        "Predict which lamp is brightest before you look.",
+    ),
+    Example(
+        "meters.json",
+        "Measuring with an ammeter and a voltmeter",
+        "A1 in series reads the current; VM1 across R2 reads its voltage. "
+        "Check Ohm's law: R2 = V / I.",
+    ),
+    Example(
+        "switch.json",
+        "An open switch",
+        "S1 is open, so the lamp is out and VM1 reads the whole 12 V across the gap. "
+        "Double-click S1 to close it.",
+    ),
+    Example(
+        "two-batteries.json",
+        "Two batteries in series",
+        "12 V and 6 V add up to 18 V across the lamp. Select B1 and click "
+        "Reverse + and − to make them work against each other.",
+    ),
 )
 
 

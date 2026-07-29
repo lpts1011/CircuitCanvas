@@ -20,7 +20,7 @@ from circuitcanvas.domain.components import Component
 
 from .formatting import format_component_value
 from .icons import component_icon, icon
-from .inspector import ComponentInspector
+from .inspector import ComponentInspector, WrappingLabel
 from .theme import (
     CURRENT_TEXT,
     DANGER,
@@ -39,12 +39,14 @@ class ReadingCard(QFrame):
         super().__init__()
         self.setObjectName(style)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setContentsMargins(7, 6, 7, 6)
         layout.setSpacing(2)
         self.label = QLabel(label)
-        self.label.setStyleSheet(f"color:{color if color != TEXT else TEXT_SECONDARY}")
+        self.label.setStyleSheet(
+            f"color:{color if color != TEXT else TEXT_SECONDARY};font-size:12px"
+        )
         self.value = QLabel("—")
-        self.value.setStyleSheet(f"color:{color};font-size:17px;font-weight:600")
+        self.value.setStyleSheet(f"color:{color};font-size:16px;font-weight:bold")
         layout.addWidget(self.label)
         layout.addWidget(self.value)
 
@@ -77,7 +79,7 @@ class DetailsPanel(QWidget):
     def _build_overview(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setContentsMargins(10, 12, 10, 12)
         layout.setSpacing(10)
         layout.addWidget(_title("Battery"))
         row = QHBoxLayout()
@@ -89,6 +91,7 @@ class DetailsPanel(QWidget):
         self.source_voltage.setDecimals(3)
         self.source_voltage.setValue(12.0)
         self.source_voltage.setSuffix(" V")
+        self.source_voltage.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
         self.source_voltage.setToolTip(
             "Voltage of the ideal DC battery. It is switched on at t = 0.\n"
             "Tip: double-click the battery on the canvas to edit this."
@@ -99,9 +102,8 @@ class DetailsPanel(QWidget):
         self.status_card = QFrame()
         self.status_card.setObjectName("statusCard")
         status_layout = QVBoxLayout(self.status_card)
-        status_layout.setContentsMargins(10, 8, 10, 8)
-        self.status_label = QLabel()
-        self.status_label.setWordWrap(True)
+        status_layout.setContentsMargins(7, 6, 7, 6)
+        self.status_label = WrappingLabel()
         status_layout.addWidget(self.status_label)
         layout.addWidget(self.status_card)
 
@@ -109,11 +111,12 @@ class DetailsPanel(QWidget):
         layout.addWidget(_title("Whole circuit"))
         self.overview_time = QLabel()
         self.overview_time.setObjectName("muted")
+        self.overview_time.setWordWrap(True)
         layout.addWidget(self.overview_time)
         grid = QGridLayout()
         grid.setSpacing(8)
         self.battery_current = ReadingCard(
-            "Current from battery", style="currentCard", color=CURRENT_TEXT
+            "Battery current", style="currentCard", color=CURRENT_TEXT
         )
         self.battery_power = ReadingCard("Power")
         self.stored_energy = ReadingCard("Stored energy")
@@ -137,16 +140,17 @@ class DetailsPanel(QWidget):
     def _build_component_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setContentsMargins(10, 12, 10, 12)
         layout.setSpacing(10)
 
         header = QHBoxLayout()
         self.component_symbol = QLabel()
         self.component_name = QLabel()
-        self.component_name.setStyleSheet(f"color:{TEXT};font-size:17px;font-weight:600")
+        self.component_name.setStyleSheet(f"color:{TEXT};font-size:16px;font-weight:bold")
         self.component_kind = QLabel()
-        self.component_kind.setStyleSheet(f"color:{TEXT_MUTED}")
+        self.component_kind.setStyleSheet(f"color:{TEXT_MUTED};font-size:12px")
         self.back_button = QToolButton()
+        self.back_button.setObjectName("doneButton")
         self.back_button.setText("Done")
         self.back_button.setToolTip("Deselect and show the whole circuit (Esc)")
         self.back_button.clicked.connect(self.back_requested.emit)
@@ -160,7 +164,8 @@ class DetailsPanel(QWidget):
         self.inspector.heading.hide()
         # The inspector ends in a stretch; inside this page it must not grow.
         self.inspector.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        self.inspector.parallel_button.setText("Parallel copy")
+        # Three buttons share a narrow panel: short labels, the full action in the tooltip.
+        self.inspector.parallel_button.setText("Parallel")
         for button, name, color in (
             (self.inspector.parallel_button, "parallel", TEXT_SECONDARY),
             (self.inspector.rotate_button, "rotate", TEXT_SECONDARY),
@@ -168,11 +173,15 @@ class DetailsPanel(QWidget):
         ):
             button.setIcon(icon(name, color, 16))
             button.setIconSize(QSize(16, 16))
+            # Narrower side padding, so the labels are never clipped on small screens.
+            extra = f"color:{DANGER};" if button is self.inspector.delete_button else ""
+            button.setStyleSheet(f"QPushButton{{padding:4px 3px;{extra}}}")
         layout.addWidget(self.inspector)
 
         layout.addWidget(_title("Readings"))
         self.component_time = QLabel()
         self.component_time.setObjectName("muted")
+        self.component_time.setWordWrap(True)
         layout.addWidget(self.component_time)
         grid = QGridLayout()
         grid.setSpacing(8)
@@ -201,9 +210,8 @@ class DetailsPanel(QWidget):
         kind = component.kind.value
         self.component_symbol.setPixmap(component_icon(kind).pixmap(QSize(40, 18)))
         self.component_name.setText(component.id)
-        self.component_kind.setText(
-            f"{KIND_NAMES[kind]} · {format_component_value(kind, component.value)}"
-        )
+        value = format_component_value(kind, component.value)
+        self.component_kind.setText(f"{KIND_NAMES[kind]} · {value}" if value else KIND_NAMES[kind])
         self.stack.setCurrentIndex(1)
 
     # ----- Readings -----------------------------------------------------------------
@@ -216,12 +224,23 @@ class DetailsPanel(QWidget):
         self.status_label.setText(text)
 
     def set_circuit_readings(
-        self, when: str, current: str, power: str, energy: str, components: int
+        self,
+        when: str,
+        current: str,
+        power: str,
+        energy: str,
+        components: int,
+        *,
+        resistance: str | None = None,
     ) -> None:
+        """``resistance`` takes the energy's place when nothing in the circuit stores any."""
         self.overview_time.setText(when)
         self.battery_current.set_value(current)
         self.battery_power.set_value(power)
-        self.stored_energy.set_value(energy)
+        self.stored_energy.label.setText(
+            "Stored energy" if resistance is None else "Total resistance"
+        )
+        self.stored_energy.set_value(energy if resistance is None else resistance)
         self.component_count.set_value(str(components))
 
     def set_component_readings(

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from circuitcanvas.domain.wiring import EndpointRef, Wire
 
 from .routing import normalized_octilinear_polyline
+from .theme import ACCENT, ACCENT_SOFT, WIRE
 
 TARGET_GREEN = "#16a34a"
 
@@ -86,7 +87,7 @@ class TerminalItem(QGraphicsObject):
         del option, widget
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         _paint_dot_halo(painter, targeted=self.targeted, candidate=self.candidate)
-        idle = "#2563eb" if self.connected else "#f97316"
+        idle = ACCENT if self.connected else "#f97316"
         color = TARGET_GREEN if self.targeted else idle
         radius = 10.0 if self.targeted or self.hovered else 8.0
         painter.setPen(QPen(QColor("#ffffff"), 2))
@@ -150,7 +151,7 @@ class JunctionItem(QGraphicsObject):
         del option, widget
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         _paint_dot_halo(painter, targeted=self.targeted, candidate=self.candidate)
-        idle = "#2563eb" if self.isSelected() else ("#f97316" if self.dangling else "#334155")
+        idle = ACCENT if self.isSelected() else ("#f97316" if self.dangling else WIRE)
         color = TARGET_GREEN if self.targeted else idle
         painter.setPen(QPen(QColor("#ffffff"), 2))
         painter.setBrush(QColor(color))
@@ -185,8 +186,8 @@ class RouteHandleItem(QGraphicsObject):
         self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget | None = None
     ) -> None:
         del option, widget
-        painter.setPen(QPen(QColor("#2563eb"), 2))
-        painter.setBrush(QColor("#dbeafe"))
+        painter.setPen(QPen(QColor(ACCENT), 2))
+        painter.setBrush(QColor(ACCENT_SOFT))
         painter.drawRect(self.boundingRect())
 
     def mouseReleaseEvent(self, event: QGraphicsSceneMouseEvent) -> None:
@@ -291,7 +292,7 @@ class WireItem(QGraphicsObject):
         del option, widget
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self.drop_target:
-            glow = QColor("#2563eb")
+            glow = QColor(ACCENT)
             glow.setAlpha(70)
             painter.setPen(
                 QPen(
@@ -305,7 +306,7 @@ class WireItem(QGraphicsObject):
             painter.drawPath(self._path)
         painter.setPen(
             QPen(
-                QColor("#2563eb" if self.isSelected() or self.drop_target else "#334155"),
+                QColor(ACCENT if self.isSelected() or self.drop_target else WIRE),
                 4,
                 Qt.PenStyle.SolidLine,
                 Qt.PenCapStyle.RoundCap,
@@ -316,7 +317,7 @@ class WireItem(QGraphicsObject):
         if not self.arrows_visible:
             return
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#0ea5e9"))
+        painter.setBrush(QColor("#008add"))
         for percent in self.arrow_positions():
             point = self._path.pointAtPercent(percent)
             angle = math.radians(-self._path.angleAtPercent(percent))

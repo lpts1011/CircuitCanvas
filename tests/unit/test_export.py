@@ -44,7 +44,9 @@ def test_all_component_csv_has_one_column_group_per_component(tmp_path, qtbot) -
 
     with path.open(newline="", encoding="utf-8") as handle:
         rows = list(csv.reader(handle))
-    assert rows[0][:3] == ["time_s", "source_current_a", "source_power_w"]
+    assert rows[0][:3] == ["time_s", "battery_current_a", "battery_power_w"]
+    # The battery gives energy: positive, as the app shows it.
+    assert float(rows[-1][2]) > 0.0
     assert "C1_voltage_v" in rows[0] and "R1_energy_j" in rows[0]
     assert len(rows) == len(result.time) + 1
     column = rows[0].index("C1_voltage_v")

@@ -51,7 +51,15 @@ def nice_ceil(value: float) -> float:
 
 
 def estimate_time_span(system: MNASystem, samples: int = 1000) -> float | None:
-    """Return a span covering the slowest dynamics, or None for a circuit without any.
+    """Return a span covering the slowest dynamics, or None for a circuit without any."""
+    estimate = time_span_estimate(system, samples)
+    return None if estimate is None else estimate[0]
+
+
+def time_span_estimate(system: MNASystem, samples: int = 1000) -> tuple[float, bool] | None:
+    """The automatic span, and whether it was shortened to keep ringing visible.
+
+    None for a circuit without any dynamics.
 
     A purely resistive circuit reaches its final state instantly, so it has no
     natural time scale and the caller keeps its configured span.
@@ -79,8 +87,11 @@ def estimate_time_span(system: MNASystem, samples: int = 1000) -> float | None:
         span = max(span, UNDAMPED_PERIODS * period)
     if span <= 0.0 or not math.isfinite(span):
         return None
+    shortened = False
     if np.any(oscillating):
         fastest_period = 2.0 * math.pi / float(np.max(np.abs(frequencies.imag[oscillating])))
         resolvable = fastest_period * max(samples - 1, 1) / MIN_POINTS_PER_PERIOD
-        span = min(span, max(resolvable, UNDAMPED_PERIODS * fastest_period))
-    return nice_ceil(min(MAX_SPAN_S, max(MIN_SPAN_S, span)))
+        cap = max(resolvable, UNDAMPED_PERIODS * fastest_period)
+        shortened = cap < span
+        span = min(span, cap)
+    return nice_ceil(min(MAX_SPAN_S, max(MIN_SPAN_S, span))), shortened

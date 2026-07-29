@@ -100,3 +100,31 @@ def test_stale_graphs_are_dimmed_until_new_data_arrives(qtbot) -> None:
     assert panel.metrics.text() == "Recalculating…"
     panel.set_branch("R1", time, BranchResult(zeros, zeros, zeros, zeros))
     assert not panel.is_stale
+
+
+def test_switching_views_catches_up_to_the_last_sample(qtbot) -> None:
+    panel = AnalysisPanel()
+    qtbot.addWidget(panel)
+    time = np.linspace(0.0, 1.0, 41)
+    panel.set_branch("R1", time, BranchResult(time, time, time, time))
+
+    panel.set_cursor_index(7)
+    panel.table_button.click()
+    assert panel.table.currentIndex().row() == 7
+    panel.set_cursor_index(30)
+    panel.graphs_button.click()
+    assert all(cursor.value() == time[30] for cursor in panel.cursors)
+
+
+def test_cursor_snaps_to_nearest_sample_including_endpoints_and_ties(qtbot) -> None:
+    panel = AnalysisPanel()
+    qtbot.addWidget(panel)
+    time = np.array([0.0, 1.0, 3.0, 7.0])
+    panel.set_branch("R1", time, BranchResult(time, time, time, time))
+    seen = []
+    panel.cursor_index_changed.connect(seen.append)
+
+    for position in (-5.0, 2.0, 2.1, 99.0):
+        panel.cursors[0].setValue(position)
+
+    assert seen == [0, 1, 2, 3]

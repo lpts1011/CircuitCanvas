@@ -1,4 +1,4 @@
-"""Render the README screenshot: the RLC ringing example with its Kirchhoff equations.
+"""Render the README screenshot: a typed circuit with its worked solution.
 
     python scripts/capture_screenshot.py
 
@@ -17,7 +17,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from circuitcanvas.app import configure_application
-from circuitcanvas.examples import EXAMPLES
+from circuitcanvas.study.notation import parse_circuit
 from circuitcanvas.ui.main_window import MainWindow
 
 TARGET = Path("docs/images/circuitcanvas-main.png")
@@ -29,16 +29,9 @@ def main() -> int:
     window = MainWindow(debounce_ms=0)
     window.resize(1500, 900)
     window.show()
-    window.open_example(next(item for item in EXAMPLES if item.filename == "rlc-underdamped.json"))
+    window.build_typed(parse_circuit("9 V: 100 + (220 || 330 || (100 + 47)) + 68"))
 
     def prepare_capture() -> None:
-        window.sidebar_tabs.setCurrentWidget(window.equations)
-        window.scene.select_only("C1")
-        window.equations.select_equation("KVL1")
-        # A moment during the first swing, so the readings and cursor are interesting.
-        result = window.current_result
-        if result is not None:
-            window.time_bar.slider.setValue(len(result.time) // 6)
         window.statusBar().clearMessage()
         window.view.fit_circuit()
         QTimer.singleShot(300, capture)
