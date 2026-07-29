@@ -1,4 +1,4 @@
-"""Line icons and component symbols drawn with QPainter, so they look the same everywhere.
+"""Classic toolbar icons and component symbols drawn with QPainter.
 
 Icons use a 24 × 24 design grid and are rendered at 2× for high-density screens.
 """
@@ -11,7 +11,7 @@ from functools import cache
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
-from .theme import COMPONENT_COLORS, TEXT_SECONDARY
+from .theme import ACCENT_DARK, COMPONENT_COLORS
 
 _SCALE = 2
 
@@ -23,57 +23,84 @@ def _path(*points: tuple[float, float]) -> QPainterPath:
     return path
 
 
+def _fill(p: QPainter, color: str, outline: str | None = None) -> None:
+    fill = QColor(color)
+    pen = QPen(QColor(outline) if outline else fill.darker(155), 1.3)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(fill)
+
+
 def _new(p: QPainter) -> None:
-    p.drawPath(_path((6, 3), (14, 3), (18, 7), (18, 21), (6, 21), (6, 3)))
-    p.drawLine(QPointF(12, 10), QPointF(12, 16))
-    p.drawLine(QPointF(9, 13), QPointF(15, 13))
+    _fill(p, "#ffffff", "#47648b")
+    p.drawPath(_path((4, 2), (14, 2), (19, 7), (19, 22), (4, 22), (4, 2)))
+    p.drawPath(_path((14, 2), (14, 7), (19, 7)))
+    p.setPen(QPen(QColor("#278420"), 2.5))
+    p.drawLine(QPointF(11, 10), QPointF(11, 18))
+    p.drawLine(QPointF(7, 14), QPointF(15, 14))
 
 
 def _open(p: QPainter) -> None:
-    p.drawPath(_path((3, 6), (9, 6), (11, 8), (21, 8), (21, 19), (3, 19), (3, 6)))
+    _fill(p, "#e5a53c")
+    p.drawPath(_path((2, 5), (9, 5), (11, 7), (20, 7), (20, 20), (2, 20), (2, 5)))
+    _fill(p, "#ffdb65", "#a16d0c")
+    p.drawPath(_path((2, 20), (5, 10), (23, 10), (20, 20), (2, 20)))
 
 
 def _save(p: QPainter) -> None:
-    p.drawLine(QPointF(12, 4), QPointF(12, 14))
-    p.drawPath(_path((8, 10), (12, 14), (16, 10)))
-    p.drawPath(_path((4, 14), (4, 20), (20, 20), (20, 14)))
+    _fill(p, "#4979c6")
+    p.drawPath(_path((3, 3), (17, 3), (21, 7), (21, 21), (3, 21), (3, 3)))
+    p.fillRect(QRectF(7, 4, 9, 6), QColor("#e4e4e4"))
+    p.fillRect(QRectF(12, 4, 2, 5), QColor("#404040"))
+    p.fillRect(QRectF(6, 13, 12, 7), QColor("#ffffff"))
+    p.drawLine(QPointF(8, 16), QPointF(16, 16))
 
 
 def _undo(p: QPainter) -> None:
-    path = QPainterPath(QPointF(5, 10))
-    path.lineTo(14, 10)
-    path.arcTo(QRectF(9, 10, 10, 10), 90, -180)
-    path.lineTo(10, 20)
+    _fill(p, "#4181d2")
+    path = _path((2, 10), (11, 3), (11, 7))
+    path.cubicTo(19, 7, 23, 12, 21, 21)
+    path.cubicTo(19, 15, 16, 13, 11, 13)
+    path.lineTo(11, 17)
+    path.closeSubpath()
     p.drawPath(path)
-    p.drawPath(_path((9, 6), (5, 10), (9, 14)))
 
 
 def _redo(p: QPainter) -> None:
-    p.save()
     p.translate(24, 0)
     p.scale(-1, 1)
     _undo(p)
-    p.restore()
 
 
 def _play(p: QPainter) -> None:
-    p.setBrush(p.pen().color())
-    p.drawPolygon(QPolygonF([QPointF(8, 5), QPointF(19, 12), QPointF(8, 19)]))
+    _fill(p, "#3b9f32")
+    p.drawPolygon(QPolygonF([QPointF(5, 3), QPointF(21, 12), QPointF(5, 21)]))
 
 
 def _pause(p: QPainter) -> None:
-    p.setBrush(p.pen().color())
-    p.drawRoundedRect(QRectF(7, 5, 3, 14), 1, 1)
-    p.drawRoundedRect(QRectF(14, 5, 3, 14), 1, 1)
+    _fill(p, "#db8421")
+    for x in (5, 14):
+        p.drawRect(QRectF(x, 3, 5, 18))
 
 
 def _help(p: QPainter) -> None:
-    p.drawEllipse(QPointF(12, 12), 9, 9)
+    _fill(p, "#2a6fc9")
+    p.drawEllipse(QPointF(12, 12), 10, 10)
     font = QFont()
-    font.setPixelSize(13)
+    font.setPixelSize(18)
     font.setBold(True)
     p.setFont(font)
-    p.drawText(QRectF(3, 3, 18, 18), Qt.AlignmentFlag.AlignCenter, "?")
+    p.setPen(Qt.GlobalColor.white)
+    p.drawText(QRectF(2, 2, 20, 20), Qt.AlignmentFlag.AlignCenter, "?")
+
+
+def _examples(p: QPainter) -> None:
+    _fill(p, "#ffcf36", "#9c6700")
+    p.drawEllipse(QPointF(12, 9), 7, 7)
+    p.drawRect(QRectF(9, 15, 6, 3))
+    p.setPen(QPen(QColor("#555555"), 2))
+    p.drawLine(QPointF(9, 20), QPointF(15, 20))
+    p.drawLine(QPointF(10, 22), QPointF(14, 22))
 
 
 def _rotate(p: QPainter) -> None:
@@ -99,7 +126,8 @@ def _trash(p: QPainter) -> None:
 
 
 def _magnifier(p: QPainter) -> None:
-    p.drawEllipse(QPointF(10, 10), 6, 6)
+    p.setBrush(QColor("#cceaff"))
+    p.drawEllipse(QPointF(10, 10), 7, 7)
     p.drawLine(QPointF(14.5, 14.5), QPointF(20, 20))
 
 
@@ -133,6 +161,7 @@ _ICONS: dict[str, Callable[[QPainter], None]] = {
     "play": _play,
     "pause": _pause,
     "help": _help,
+    "examples": _examples,
     "rotate": _rotate,
     "parallel": _parallel,
     "trash": _trash,
@@ -146,8 +175,8 @@ ICON_NAMES = tuple(_ICONS)
 
 
 @cache
-def icon(name: str, color: str = TEXT_SECONDARY, size: int = 24) -> QIcon:
-    """A line icon drawn on the 24 × 24 grid, e.g. ``icon("undo")``."""
+def icon(name: str, color: str = ACCENT_DARK, size: int = 24) -> QIcon:
+    """An icon drawn on the 24 × 24 grid, e.g. ``icon("undo")``."""
     pixmap = QPixmap(size * _SCALE, size * _SCALE)
     pixmap.setDevicePixelRatio(_SCALE)
     pixmap.fill(Qt.GlobalColor.transparent)

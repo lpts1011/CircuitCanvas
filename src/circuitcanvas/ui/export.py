@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QGraphicsScene
 
 from circuitcanvas.solver.results import SimulationResult
 
+from .theme import SURFACE
+
 
 def export_branch_csv(path: str | Path, result: SimulationResult, component_id: str) -> None:
     try:
@@ -56,6 +58,21 @@ def export_all_branches_csv(path: str | Path, result: SimulationResult) -> None:
         writer.writerows(zip(*columns, strict=True))
 
 
+def render_scene(scene: QGraphicsScene, *, transparent: bool = False, scale: float = 2.0) -> QImage:
+    """The whole circuit as a picture."""
+    source = scene.itemsBoundingRect().adjusted(-36, -36, 36, 36)
+    width = max(1, round(source.width() * scale))
+    height = max(1, round(source.height() * scale))
+    image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(scale)
+    image.fill(Qt.GlobalColor.transparent if transparent else QColor(SURFACE))
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    scene.render(painter, QRectF(0, 0, width / scale, height / scale), source)
+    painter.end()
+    return image
+
+
 def export_scene_png(
     path: str | Path,
     scene: QGraphicsScene,
@@ -63,15 +80,5 @@ def export_scene_png(
     transparent: bool = False,
     scale: float = 2.0,
 ) -> None:
-    source = scene.itemsBoundingRect().adjusted(-36, -36, 36, 36)
-    width = max(1, round(source.width() * scale))
-    height = max(1, round(source.height() * scale))
-    image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
-    image.setDevicePixelRatio(scale)
-    image.fill(Qt.GlobalColor.transparent if transparent else QColor("#f8fafc"))
-    painter = QPainter(image)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    scene.render(painter, QRectF(0, 0, width / scale, height / scale), source)
-    painter.end()
-    if not image.save(str(path)):
+    if not render_scene(scene, transparent=transparent, scale=scale).save(str(path)):
         raise OSError(f"Could not write PNG to {path}")

@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Steps**: the circuit solved by hand, with a table of every answer. Series and parallel,
+  node voltages for circuits that do not reduce, time constants and formulas, and RLC
+  damping. Each solution is checked against the matrix solver before it is shown. Circuits
+  that do not change with time open on it, instead of on flat graphs.
+- **Type a circuit**: `12 V: 100 + (200 || 300)` draws a tidy circuit, and a drawn one is
+  shown as text. **Tidy Layout** redraws a circuit neatly.
+- **Find a Value** works backwards from a current, voltage, power or time constant, and
+  suggests the nearest standard (E24) resistor.
+- **Export Solution (PDF)** and **Copy Solution**.
+- A Windows 95 look that matches Integral Calculator.
 - New parts for the classroom: a **lamp** that glows with the power it takes, extra
   **batteries** (added with their + end on round the loop, so they add up), an ideal
   **ammeter** and **voltmeter**, and a **switch** you open or close with a double-click.
@@ -26,6 +36,8 @@
 
 ### Fixed
 
+- Kirchhoff's laws show values with units ("40 mA") instead of "0.0399777".
+- The whole circuit no longer slips under the zoom buttons when it is fitted.
 - The autosave could delete the unsaved work it was offering back if the recovery
   question stayed open for 30 seconds. Autosave now waits for the answer; choosing
   Discard forgets the copy; a second copy of the app keeps no autosave of its own, so

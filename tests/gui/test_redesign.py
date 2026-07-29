@@ -37,6 +37,7 @@ def test_graph_shows_the_battery_when_nothing_is_selected(qtbot) -> None:
     _solved(qtbot, window)
 
     window.scene.clearSelection()
+    window.analysis.graphs_button.click()
 
     assert window.analysis.title.text().startswith("Battery over time")
     _, current = window.analysis.current_curve.getData()

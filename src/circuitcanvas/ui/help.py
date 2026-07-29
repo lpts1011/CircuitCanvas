@@ -14,20 +14,39 @@ REPOSITORY_URL = "https://github.com/lpts1011/CircuitCanvas"
 
 _STYLE = """
 <style>
-  body { font-family: Arial, sans-serif; color: #172033; line-height: 1.45; }
+  body { color: #000000; line-height: 1.45; }
   h2 { margin: 4px 0 8px 0; }
-  h3 { margin: 16px 0 6px 0; color: #334155; }
+  h3 { margin: 16px 0 6px 0; color: #003c74; }
   li { margin-bottom: 5px; }
-  code { background: #f1f5f9; padding: 1px 4px; }
+  code { background: #e0e0e0; padding: 1px 4px; }
   td { padding: 4px 14px 4px 0; vertical-align: top; }
-  .muted { color: #64748b; }
+  .muted { color: #404040; }
 </style>
 """
 
 QUICK_START_HTML = (
     _STYLE
     + """
-<h2>Build your first circuit</h2>
+<h2>Solve a problem</h2>
+<ol>
+  <li><b>Type the circuit</b> in the box above the canvas and press Enter:
+  <code>12 V: 100 + (200 || 300)</code>. <code>+</code> means in series, <code>||</code>
+  means in parallel, and brackets group.</li>
+  <li><b>Read the steps</b> below it. They solve the circuit the way you would on paper,
+  with every answer in a table. Click a step's title to outline its parts.
+  <b>Copy</b> and <b>Save PDF</b> keep the whole solution.</li>
+  <li><b>Work backwards</b> with <b>Find value…</b>: say which part may change and the
+  current, voltage, power or time constant you want. For a resistor you also get the
+  nearest one sold (E24 series).</li>
+</ol>
+<p>Parts you can type: <code>100</code> or <code>4.7k</code> (resistors),
+<code>10uF</code>, <code>22mH</code>, <code>lamp 12</code>, <code>battery 6V</code>
+(<code>battery -6V</code> works against the main one), <code>switch open</code>,
+<code>ammeter</code>, <code>voltmeter</code>. Name them if you like:
+<code>R1 = 100</code>. The box always shows the drawn circuit as text, as long as it is
+made of series and parallel parts.</p>
+
+<h2>Build a circuit by hand</h2>
 <ol>
   <li><b>Add a component.</b> Click a part on the left: <i>Resistor</i>, <i>Lamp</i>,
   <i>Capacitor</i>, <i>Inductor</i>, <i>Battery</i>, <i>Switch</i>, <i>Ammeter</i> or
@@ -38,7 +57,7 @@ QUICK_START_HTML = (
   <code>10u</code> or <code>4k7</code>, or drag the slider.</li>
   <li><b>Watch it work.</b> Press <b>Play</b> at the top, or drag the time slider next to
   it. Every component shows its voltage (blue) and current (orange) at that moment, and
-  the graphs below the canvas show the whole response over time.</li>
+  <b>Graphs</b>, below the canvas, shows the whole response over time.</li>
 </ol>
 
 <h3>Wiring by hand</h3>

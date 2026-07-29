@@ -21,7 +21,8 @@ from circuitcanvas.domain.layout import endpoint_position, simplify_polyline, te
 from circuitcanvas.domain.netlist import derive_connectivity
 from circuitcanvas.domain.wiring import EndpointRef, Junction, JunctionRef, Point, TerminalRef, Wire
 
-_PREFIX = {
+#: What automatic names start with: R1, C1, LP1, …
+KIND_PREFIX = {
     ComponentKind.RESISTOR: "R",
     ComponentKind.CAPACITOR: "C",
     ComponentKind.INDUCTOR: "L",
@@ -46,7 +47,7 @@ def insert_series(
 ) -> str:
     """Insert a new component across the opening or after an existing component."""
     component_kind = _kind(kind)
-    component_id = circuit.next_id(_PREFIX[component_kind])
+    component_id = circuit.next_id(KIND_PREFIX[component_kind])
     if target_edge == circuit.open_edge and circuit.open_edge is not None:
         node_a, node_b = circuit.entry_nodes
         circuit.open_edge = None
@@ -75,7 +76,7 @@ def add_parallel(
     except KeyError:
         raise KeyError(target_component_id) from None
     component_kind = _kind(kind)
-    component_id = circuit.next_id(_PREFIX[component_kind])
+    component_id = circuit.next_id(KIND_PREFIX[component_kind])
     circuit.add_component(
         make_component(component_kind, component_id, target.node_a, target.node_b, value)
     )
@@ -422,6 +423,10 @@ class CircuitCommandStack:
         self._merge_key = merge_key
         return result
 
+    def replace_contents(self, other: Circuit) -> None:
+        """Swap in a whole new circuit as one edit, so Undo brings the old one back."""
+        self._execute(lambda: _CircuitState.capture(other).restore(self.circuit))
+
     def mark_clean(self) -> None:
         """Remember the current state as saved."""
         self._clean_state = self._states[self._index]
@@ -484,7 +489,7 @@ class CircuitCommandStack:
         component_kind = _kind(kind)
 
         def operation() -> str:
-            component_id = self.circuit.next_id(_PREFIX[component_kind])
+            component_id = self.circuit.next_id(KIND_PREFIX[component_kind])
             self.circuit.add_component(
                 make_component(
                     component_kind,
@@ -560,7 +565,7 @@ class CircuitCommandStack:
 
         def operation() -> str:
             original = self.circuit.wires[wire_id]
-            component_id = self.circuit.next_id(_PREFIX[component_kind])
+            component_id = self.circuit.next_id(KIND_PREFIX[component_kind])
             self.circuit.add_component(
                 make_component(
                     component_kind,
@@ -662,7 +667,7 @@ class CircuitCommandStack:
         def operation() -> str:
             if target_component_id not in self.circuit.components:
                 raise KeyError(target_component_id)
-            component_id = self.circuit.next_id(_PREFIX[component_kind])
+            component_id = self.circuit.next_id(KIND_PREFIX[component_kind])
             self.circuit.add_component(
                 make_component(
                     component_kind,

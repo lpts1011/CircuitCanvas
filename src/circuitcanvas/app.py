@@ -8,12 +8,12 @@ from importlib.resources import files
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QLockFile, QObject, QStandardPaths
-from PySide6.QtGui import QColor, QFileOpenEvent, QIcon, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFileOpenEvent, QFont, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
 
+from .ui import theme
 from .ui.main_window import MainWindow
 from .ui.session_store import SessionStore
-from .ui.theme import ACCENT, STYLESHEET, SURFACE, TEXT, WINDOW
 
 
 def application_icon() -> QIcon:
@@ -47,15 +47,33 @@ def configure_application(app: QApplication) -> None:
     app.setOrganizationName("Peichi Li")
     app.setStyle("Fusion")
     app.setWindowIcon(application_icon())
+    font = app.font()
+    font.setFamily(theme.FONT)
+    font.setStyleHint(QFont.StyleHint.TypeWriter)
+    font.setPixelSize(13)
+    app.setFont(font)
     palette = app.palette()
-    palette.setColor(QPalette.ColorRole.Window, QColor(WINDOW))
-    palette.setColor(QPalette.ColorRole.Base, QColor(SURFACE))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Text, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(ACCENT))
+    role = QPalette.ColorRole
+    for key, color in {
+        role.Window: theme.WINDOW,
+        role.Base: theme.SURFACE,
+        role.AlternateBase: theme.SURFACE_MUTED,
+        role.WindowText: theme.TEXT,
+        role.Text: theme.TEXT,
+        role.Button: theme.BUTTON,
+        role.ButtonText: theme.TEXT,
+        role.PlaceholderText: theme.TEXT_MUTED,
+        role.Highlight: theme.ACCENT,
+        role.HighlightedText: theme.SURFACE,
+        role.ToolTipBase: theme.WARNING_BG,
+        role.ToolTipText: theme.TEXT,
+        role.Link: theme.ACCENT,
+    }.items():
+        palette.setColor(key, QColor(color))
+    for key in (role.WindowText, role.Text, role.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, key, QColor(theme.TEXT_MUTED))
     app.setPalette(palette)
-    app.setStyleSheet(STYLESHEET)
+    app.setStyleSheet(theme.STYLESHEET)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -20,6 +20,7 @@ from .formatting import format_component_value, format_si
 from .icons import draw_component_symbol
 from .theme import (
     ACCENT,
+    BORDER,
     COMPONENT_COLORS,
     CURRENT,
     CURRENT_BG,
@@ -27,6 +28,8 @@ from .theme import (
     DANGER,
     DANGER_BG,
     INFO_BG,
+    INFO_BORDER,
+    INFO_TEXT,
     KIND_NAMES,
     LAMP_GLOW,
     TEXT,
@@ -34,6 +37,7 @@ from .theme import (
     VOLTAGE,
     VOLTAGE_BG,
     VOLTAGE_TEXT,
+    WINDOW,
 )
 from .wire_items import TerminalItem
 
@@ -43,8 +47,8 @@ HIGHLIGHT_EDGE = "#d97706"
 
 def _font(point_size: float, *, bold: bool = False) -> QFont:
     font = QFont()
-    font.setPointSizeF(point_size)
-    font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
+    font.setPixelSize(round(point_size * 4 / 3))
+    font.setWeight(QFont.Weight.Bold if bold else QFont.Weight.Normal)
     return font
 
 
@@ -57,7 +61,7 @@ def _draw_chip(
     rect = QRectF(center.x() - width / 2, center.y() - height / 2, width, height)
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QColor(fill))
-    painter.drawRoundedRect(rect, 5, 5)
+    painter.drawRect(rect)
     painter.setPen(QColor(color))
     painter.setFont(font)
     painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
@@ -96,13 +100,13 @@ class BatteryItem(QGraphicsObject):
         if self.highlighted:
             painter.setBrush(QColor(HIGHLIGHT_FILL))
             painter.setPen(QPen(QColor(HIGHLIGHT_EDGE), 2, Qt.PenStyle.DashLine))
-            painter.drawRoundedRect(self.boundingRect().adjusted(1, 1, -1, -1), 10, 10)
-        painter.setPen(QPen(QColor("#3b82f6"), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawRect(self.boundingRect().adjusted(1, 1, -1, -1))
+        painter.setPen(QPen(QColor(VOLTAGE), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawLine(QPointF(-24, -14), QPointF(24, -14))
         painter.drawLine(QPointF(-14, 16), QPointF(14, 16))
         painter.drawLine(QPointF(0, -70), QPointF(0, -14))
         painter.drawLine(QPointF(0, 16), QPointF(0, 70))
-        painter.setPen(QColor("#1e3a8a"))
+        painter.setPen(QColor(VOLTAGE_TEXT))
         painter.setFont(_font(9, bold=True))
         painter.drawText(QRectF(-40, -24, 16, 16), Qt.AlignmentFlag.AlignCenter, "+")
         painter.drawText(QRectF(-40, 10, 16, 16), Qt.AlignmentFlag.AlignCenter, "−")
@@ -118,13 +122,13 @@ class BatteryItem(QGraphicsObject):
 class GuideItem(QGraphicsObject):
     """A "start here" card shown on a circuit that has no components yet."""
 
-    WIDTH = 540.0
-    HEIGHT = 118.0
+    WIDTH = 600.0
+    HEIGHT = 130.0
     LINES = (
         ("Start here", True),
-        ("1   Click a part on the left (Resistor, Lamp, …), or drag one onto a wire.", False),
-        ("2   Press Play to watch it happen, or drag the time slider at the top.", False),
-        ("Need more?  Help ▸ Quick Start Guide, or File ▸ Open Example.", False),
+        ("Have a problem to solve? Type the circuit in the box above.", False),
+        ("Prefer to draw? Click Resistor, then Capacitor, on the left.", False),
+        ("Examples has ready-made circuits. F1 opens Help.", False),
     )
 
     def __init__(self) -> None:
@@ -140,14 +144,14 @@ class GuideItem(QGraphicsObject):
     ) -> None:
         del option, widget
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor("#93c5fd"), 1.5))
-        painter.setBrush(QColor(INFO_BG))
-        painter.drawRoundedRect(self.boundingRect(), 14, 14)
+        painter.setPen(QPen(QColor(BORDER), 1.5))
+        painter.setBrush(QColor(WINDOW))
+        painter.drawRect(self.boundingRect())
         y = -self.HEIGHT / 2 + 14
         for text, heading in self.LINES:
-            painter.setFont(_font(12 if heading else 10, bold=heading))
-            painter.setPen(QColor("#1e3a8a" if heading else "#334155"))
-            height = 26.0 if heading else 22.0
+            painter.setFont(_font(16 if heading else 14, bold=heading))
+            painter.setPen(QColor(INFO_TEXT if heading else TEXT))
+            height = 29.0 if heading else 24.0
             painter.drawText(
                 QRectF(-self.WIDTH / 2 + 20, y, self.WIDTH - 40, height),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
@@ -164,11 +168,11 @@ class DropTargetItem(QGraphicsObject):
         self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget | None = None
     ) -> None:
         del option, widget
-        pen = QPen(QColor("#60a5fa"), 2, Qt.PenStyle.DashLine)
+        pen = QPen(QColor(INFO_BORDER), 2, Qt.PenStyle.DashLine)
         painter.setPen(pen)
         painter.setBrush(QColor(INFO_BG))
-        painter.drawRoundedRect(self.boundingRect(), 12, 12)
-        painter.setPen(QColor("#1d4ed8"))
+        painter.drawRect(self.boundingRect().adjusted(1, 1, -1, -1))
+        painter.setPen(QColor(INFO_TEXT))
         painter.drawText(self.boundingRect(), Qt.AlignmentFlag.AlignCenter, "Drop a component here")
 
 
@@ -289,7 +293,7 @@ class ComponentItem(QGraphicsObject):
             return QColor(INFO_BG), QPen(QColor(ACCENT), 2.5)
         if self.highlighted:
             return QColor(HIGHLIGHT_FILL), QPen(QColor(HIGHLIGHT_EDGE), 2, Qt.PenStyle.DashLine)
-        return QColor(background), QPen(QColor("#dbe2ea"), 1)
+        return QColor(background), QPen(QColor(BORDER), 1)
 
     def paint(
         self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget | None = None
@@ -300,7 +304,7 @@ class ComponentItem(QGraphicsObject):
         fill, border = self._card_colors()
         painter.setBrush(fill)
         painter.setPen(border)
-        painter.drawRoundedRect(self.boundingRect(), 12, 12)
+        painter.drawRect(self.boundingRect().adjusted(1, 1, -1, -1))
         color, _background = self.COLORS[self.component.kind.value]
         symbol = QPen(QColor(color), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         symbol.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
