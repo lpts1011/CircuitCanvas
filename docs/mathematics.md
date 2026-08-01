@@ -57,21 +57,31 @@ Parallel edges are preserved, so a two-edge loop is represented correctly. Every
 
 ## Time integration
 
-The battery is treated as a step from 0 V to the configured value. With a fixed step \(\Delta t\), the implicit trapezoidal update is
+The battery is treated as a step from 0 V to the configured value; the first sample is the unenergized state immediately before it. Every later sample holds the state \(x_k\) and its rate of change \(\dot{x}_k\), which satisfy the circuit equation at that same moment:
 
 \[
-\left(G+\frac{2C}{\Delta t}\right)x_{k+1}
-=\left(\frac{2C}{\Delta t}-G\right)x_k+b_{k+1}+b_k.
+Gx_k+C\dot{x}_k=b.
 \]
 
-The left-hand matrix remains constant for a linear circuit and fixed time step, so its LU factorization is reused. Backward Euler is available through
+With a fixed step \(\Delta t\), the implicit trapezoidal rule \(x_{k+1}=x_k+\tfrac{\Delta t}{2}(\dot{x}_k+\dot{x}_{k+1})\) turns this into one linear system for the change \(\delta=x_{k+1}-x_k\):
 
 \[
-\left(G+\frac{C}{\Delta t}\right)x_{k+1}
-=\frac{C}{\Delta t}x_k+b_{k+1}.
+\left(G+\frac{2C}{\Delta t}\right)\delta=b-Gx_k+C\dot{x}_k,
+\qquad
+\dot{x}_{k+1}=\frac{2\delta}{\Delta t}-\dot{x}_k.
 \]
 
-To keep every displayed residual faithful to the discrete solve, ordinary equations for the trapezoidal method use algebraic voltages and currents at the interval midpoint and reactive derivatives across that interval. Backward Euler uses the right endpoint. The initial sample represents the unenergized state immediately before the source step. With these conventions, KCL, KVL, element-law, and animated wire-flow residuals all test the same numerical equation.
+Solving for the change rather than for \(x_{k+1}\) keeps rounding small beside tiny currents. The left-hand matrix remains constant for a linear circuit and fixed time step, so its LU factorization is reused. Backward Euler is available through
+
+\[
+\left(G+\frac{C}{\Delta t}\right)\delta=b-Gx_k,
+\qquad
+\dot{x}_{k+1}=\frac{\delta}{\Delta t}.
+\]
+
+Switching the battery on is a jump, and the trapezoidal rule never damps one: a capacitor straight across the battery, or a mode much faster than \(\Delta t\), would make currents swing from sample to sample for the whole run. The first interval is therefore crossed in 16 backward-Euler steps, which do damp it. They grow from \(\Delta t/256\) to \(\Delta t/4\) and shrink again, so that the rates handed to the trapezoidal rule belong to the end of the interval. The charge that reaches a capacitor straight across the battery arrives in no time at all; that infinite spike lies between the first two samples and is not drawn.
+
+Because \(x_k\) and \(\dot{x}_k\) belong to one moment, \(i_C=C\dot{v}_C\) and \(v_L=L\dot{i}_L\) do too. KCL, KVL, element-law, and animated wire-flow residuals all use the values shown on screen, and parts in series show the same current at every sample.
 
 ## Automatic time span
 
@@ -81,6 +91,11 @@ finite generalized eigenvalues λ of
 \[
 G v = -\lambda C v .
 \]
+
+There are as many of them as independent capacitor voltages and inductor currents, counted from
+the way the parts are joined: a capacitor that closes a loop of capacitors and batteries adds
+none, and neither does an inductor whose current other inductors already fix. Any extra value is
+an infinite λ that rounding made finite, and is ignored.
 
 Each mode decays like \(e^{\operatorname{Re}(\lambda) t}\), so the slowest time constant is
 \(\tau = 1 / \min |\operatorname{Re}\lambda|\). The simulated span is \(5\tau\), after which

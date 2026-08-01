@@ -36,7 +36,18 @@ def natural_frequencies(system: MNASystem) -> np.ndarray:
     alpha, beta = alpha_beta
     scale = max(1.0, float(np.max(np.abs(alpha))))
     finite = np.abs(beta) > 1e-12 * scale
-    return np.asarray(alpha[finite] / beta[finite], dtype=complex)
+    frequencies = np.asarray(alpha[finite] / beta[finite], dtype=complex)
+    # The infinite ones belong to equations without a time scale. Rounding can turn such
+    # a one into a huge finite number, which would shrink the time span to nothing.
+    return frequencies[np.argsort(np.abs(frequencies), kind="stable")][: system.modes]
+
+
+def settles(system: MNASystem) -> bool:
+    """Whether everything dies away (an ideal LC loop rings for ever)."""
+    frequencies = natural_frequencies(system)
+    if frequencies.size == 0:
+        return True
+    return bool(np.all(-frequencies.real > _NOISE * float(np.max(np.abs(frequencies)))))
 
 
 def nice_ceil(value: float) -> float:

@@ -18,7 +18,7 @@ from circuitcanvas.domain.components import (
     source_voltage,
 )
 
-from .validation import conducting_networks
+from .validation import Networks, conducting_networks
 
 FloatArray = NDArray[np.float64]
 
@@ -32,6 +32,10 @@ class MNASystem:
     source_index: int
     component_aux_indices: dict[str, int]
     unknowns: tuple[str, ...]
+    #: How many independent modes the circuit has: one for each capacitor voltage and
+    #: inductor current that the rest of the circuit does not already fix. None when the
+    #: matrices did not come from a circuit.
+    modes: int | None = None
 
 
 def _stamp_pair(matrix: FloatArray, indices: dict[str, int], a: str, b: str, value: float) -> None:
@@ -74,6 +78,30 @@ def stamps(component: Component) -> bool:
 def has_branch_current(component: Component) -> bool:
     """Parts whose current is an unknown of its own: inductors and source-like parts."""
     return isinstance(component, Inductor) or (stamps(component) and is_source_like(component))
+
+
+def _joins(parts: list[tuple[str, str]]) -> int:
+    """How many of the parts join two nodes that the ones before them had not joined."""
+    networks = Networks()
+    joins = 0
+    for node_a, node_b in parts:
+        if networks.find(node_a) != networks.find(node_b):
+            networks.union(node_a, node_b)
+            joins += 1
+    return joins
+
+
+def _count_modes(snapshot: CircuitSnapshot, parts: list[Component]) -> int:
+    sources = [snapshot.source.endpoints, *(p.endpoints for p in parts if is_source_like(p))]
+    capacitors = [part.endpoints for part in parts if isinstance(part, Capacitor)]
+    inductors = [part.endpoints for part in parts if isinstance(part, Inductor)]
+    others = [snapshot.source.endpoints]
+    others += [part.endpoints for part in parts if not isinstance(part, Inductor)]
+    # A capacitor that closes a loop of capacitors and batteries has its voltage set by
+    # the others; an inductor that is the only way on has its current set by the others.
+    free_capacitors = _joins(sources + capacitors) - _joins(sources)
+    forced_inductors = _joins(others + inductors) - _joins(others)
+    return free_capacitors + len(inductors) - forced_inductors
 
 
 def assemble(snapshot: CircuitSnapshot) -> MNASystem:
@@ -161,4 +189,5 @@ def assemble(snapshot: CircuitSnapshot) -> MNASystem:
         source_index,
         component_aux_indices,
         unknowns,
+        _count_modes(snapshot, parts),
     )

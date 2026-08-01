@@ -5,10 +5,16 @@ from __future__ import annotations
 from dataclasses import replace
 
 import numpy as np
-from scipy.linalg import LinAlgError, lu_factor, lu_solve  # type: ignore[import-untyped]
+from scipy.linalg import (  # type: ignore[import-untyped]
+    LinAlgError,
+    lu_factor,
+    lu_solve,
+    null_space,
+)
 
 from circuitcanvas.domain.circuit import CircuitSnapshot, SimulationSettings
 from circuitcanvas.domain.components import (
+    Ammeter,
     Battery,
     Capacitor,
     Inductor,
@@ -130,57 +136,98 @@ def _resolve(settings: SimulationSettings, system: MNASystem) -> tuple[Simulatio
     return replace(settings, duration=span), shortened
 
 
-class _Factor:
-    """Solves ``lhs x = b``: by LU, or by the least-norm answer when a loop of
-    switches or ammeters leaves the share of current between them open."""
+#: The first sample interval is crossed in backward-Euler steps of these relative
+#: lengths. Connecting the battery is a jump: a capacitor straight across it charges
+#: at once, and a mode far faster than the samples dies out at once. The trapezoidal
+#: rule would carry both on for ever as a swing from sample to sample, but backward
+#: Euler damps them. The steps shrink again at the end so that the rates of change
+#: handed on belong to the end of the interval.
+_START_STEPS = (1, 1, 2, 4, 8, 16, 32, 64, 64, 32, 16, 8, 4, 2, 1, 1)
 
-    def __init__(self, lhs: np.ndarray, *, least_norm: bool) -> None:
-        self._inverse = np.linalg.pinv(lhs, rcond=1e-12) if least_norm else None
-        self._lu = None if least_norm else lu_factor(lhs)
 
-    def solve(self, rhs: np.ndarray) -> np.ndarray:
-        if self._inverse is not None:
-            return np.asarray(self._inverse @ rhs, dtype=float)
-        return np.asarray(lu_solve(self._lu, rhs), dtype=float)
+def _undecided_currents(snapshot: CircuitSnapshot, system: MNASystem) -> np.ndarray | None:
+    """An orthonormal basis of the currents that can circle in loops of 0 V parts.
+
+    Ammeters or closed switches side by side fix only their total current, which
+    makes the equations singular in exactly these directions.
+    """
+    if not has_wire_loop(snapshot):
+        return None
+    columns = [
+        system.component_aux_indices[component.id]
+        for component in snapshot.components
+        if isinstance(component, Ammeter | Switch) and component.id in system.component_aux_indices
+    ]
+    loops = null_space(system.g[:, columns])
+    basis = np.zeros((system.g.shape[0], loops.shape[1]))
+    basis[columns] = loops
+    return basis
+
+
+class _Stepper:
+    """Advances ``G x + C x' = b`` by one step, keeping x and x' true at the same moment.
+
+    Each step solves for the change in x, so rounding is relative to the change and
+    not to x itself, which would swamp the tiny currents of a very short step.
+
+    ``undecided`` directions of the current get no share (the least-norm answer).
+    That is done by pinning them rather than with a pseudo-inverse, whose cut-off
+    would also throw away small but real currents.
+    """
+
+    def __init__(self, system: MNASystem, undecided: np.ndarray | None) -> None:
+        self._system = system
+        self._pin = 0.0 if undecided is None else undecided @ undecided.T
+        self._factors: dict[float, object] = {}
+
+    def _solve(self, weight: float, rhs: np.ndarray) -> np.ndarray:
+        """Solve ``(G + weight·C) x = rhs``, factorizing once per step length."""
+        factor = self._factors.get(weight)
+        if factor is None:
+            factor = lu_factor(self._system.g + weight * self._system.c + self._pin)
+            self._factors[weight] = factor
+        return np.asarray(lu_solve(factor, rhs), dtype=float)
+
+    def _unbalanced(self, x: np.ndarray) -> np.ndarray:
+        return np.asarray(self._system.source_vector - self._system.g @ x, dtype=float)
+
+    def backward_euler(self, x: np.ndarray, step: float) -> tuple[np.ndarray, np.ndarray]:
+        weight = 1.0 / step
+        change = self._solve(weight, self._unbalanced(x))
+        return x + change, weight * change
+
+    def trapezoidal(
+        self, x: np.ndarray, rate: np.ndarray, step: float
+    ) -> tuple[np.ndarray, np.ndarray]:
+        weight = 2.0 / step
+        change = self._solve(weight, self._unbalanced(x) + self._system.c @ rate)
+        return x + change, weight * change - rate
 
 
 def _solve_state(
-    settings: SimulationSettings, system: MNASystem, *, least_norm: bool = False
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    settings: SimulationSettings, system: MNASystem, undecided: np.ndarray | None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Sample times, the state x and its rate of change x' at each, and the residual."""
     time = np.linspace(0.0, settings.duration, settings.samples, dtype=float)
     dt = float(time[1] - time[0])
+    # The first sample is the moment before the battery is connected: all zero.
     state = np.zeros((settings.samples, system.g.shape[0]), dtype=float)
+    rate = np.zeros_like(state)
     residual = np.zeros(settings.samples, dtype=float)
-    b_on = system.source_vector
-    b_off = np.zeros_like(b_on)
 
     try:
-        if settings.method == "backward-euler":
-            lhs = system.g + system.c / dt
-            history = system.c / dt
-            factor = _Factor(lhs, least_norm=least_norm)
-            for index in range(1, settings.samples):
-                state[index] = factor.solve(history @ state[index - 1] + b_on)
-                equation = (
-                    system.g @ state[index]
-                    + system.c @ ((state[index] - state[index - 1]) / dt)
-                    - b_on
-                )
-                residual[index] = np.linalg.norm(equation, ord=np.inf)
-        else:
-            lhs = system.g + 2.0 * system.c / dt
-            history = 2.0 * system.c / dt - system.g
-            factor = _Factor(lhs, least_norm=least_norm)
-            for index in range(1, settings.samples):
-                previous_b = b_off if index == 1 else b_on
-                state[index] = factor.solve(history @ state[index - 1] + previous_b + b_on)
-                equation = (
-                    system.g @ ((state[index] + state[index - 1]) / 2.0)
-                    + system.c @ ((state[index] - state[index - 1]) / dt)
-                    - (previous_b + b_on) / 2.0
-                )
-                residual[index] = np.linalg.norm(equation, ord=np.inf)
-    except (LinAlgError, ValueError, np.linalg.LinAlgError) as exc:
+        stepper = _Stepper(system, undecided)
+        x, x_rate = state[0], rate[0]
+        for length in _START_STEPS:
+            x, x_rate = stepper.backward_euler(x, dt * length / sum(_START_STEPS))
+        state[1], rate[1] = x, x_rate
+        for index in range(2, settings.samples):
+            if settings.method == "backward-euler":
+                x, x_rate = stepper.backward_euler(x, dt)
+            else:
+                x, x_rate = stepper.trapezoidal(x, x_rate, dt)
+            state[index], rate[index] = x, x_rate
+    except (LinAlgError, ValueError) as exc:
         raise CircuitSimulationError(
             "The circuit equations are singular. Check for floating nodes or ideal loops."
         ) from exc
@@ -189,7 +236,9 @@ def _solve_state(
         raise CircuitSimulationError(
             "The transient solution became non-finite. Reduce the time step or check values."
         )
-    return time, state, residual
+    equations = state[1:] @ system.g.T + rate[1:] @ system.c.T - system.source_vector
+    residual[1:] = np.max(np.abs(equations), axis=1)
+    return time, state, rate, residual
 
 
 def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
@@ -199,8 +248,9 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
 
     system = assemble(snapshot)
     settings, shortened = _resolve(snapshot.settings, system)
-    time, state, residual = _solve_state(settings, system, least_norm=has_wire_loop(snapshot))
-    dt = float(time[1] - time[0])
+    time, state, rate, residual = _solve_state(
+        settings, system, _undecided_currents(snapshot, system)
+    )
     node_voltages = {node: _node_voltage(system, state, node) for node in snapshot.nodes}
     node_voltages.update(unpowered_voltages(snapshot, system, node_voltages))
     branches: dict[str, BranchResult] = {}
@@ -208,15 +258,20 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
     for component in snapshot.components:
         voltage = node_voltages[component.node_a] - node_voltages[component.node_b]
         energy = np.zeros_like(voltage)
+        change = None
         if isinstance(component, Resistor | Lamp):
             current = voltage / component.resistance
         elif isinstance(component, Capacitor):
-            current = np.zeros_like(voltage)
-            current[1:] = component.capacitance * np.diff(voltage) / dt
+            change = _node_voltage(system, rate, component.node_a) - _node_voltage(
+                system, rate, component.node_b
+            )
+            current = component.capacitance * change
             energy = 0.5 * component.capacitance * voltage**2
         elif component.id in system.component_aux_indices:
-            current = state[:, system.component_aux_indices[component.id]].copy()
+            index = system.component_aux_indices[component.id]
+            current = state[:, index].copy()
             if isinstance(component, Inductor):
+                change = rate[:, index]
                 energy = 0.5 * component.inductance * current**2
             elif isinstance(component, Battery):
                 # Like the main battery: current counted out of its + end, so a
@@ -226,7 +281,7 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
             # A voltmeter, an open switch, or a bypassed ammeter: no current.
             current = np.zeros_like(voltage)
         power = voltage * current
-        branches[component.id] = BranchResult(voltage, current, power, energy)
+        branches[component.id] = BranchResult(voltage, current, power, energy, change)
 
     source_current = state[:, system.source_index]
     source_voltage = np.full_like(source_current, snapshot.source.voltage)
