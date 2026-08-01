@@ -4,22 +4,17 @@ from circuitcanvas.ui.routing import (
     is_octilinear,
     normalized_octilinear_polyline,
     octilinear_route,
-    project_to_octilinear,
     project_to_polyline,
     split_polyline,
 )
 
 
-def test_allowed_directions_and_free_point_projection() -> None:
+def test_allowed_directions() -> None:
     assert is_octilinear((0.0, 0.0), (20.0, 0.0))
     assert is_octilinear((0.0, 0.0), (0.0, -20.0))
     assert is_octilinear((0.0, 0.0), (20.0, 20.0))
     assert is_octilinear((0.0, 0.0), (-20.0, 20.0))
     assert not is_octilinear((0.0, 0.0), (20.0, 7.0))
-
-    assert project_to_octilinear((0.0, 0.0), (20.0, 7.0)) == (20.0, 0.0)
-    assert project_to_octilinear((0.0, 0.0), (8.0, 10.0)) == pytest.approx((9.0, 9.0))
-    assert project_to_octilinear((0.0, 0.0), (-8.0, 10.0)) == pytest.approx((-9.0, 9.0))
 
 
 def test_arbitrary_endpoints_get_only_octilinear_segments() -> None:

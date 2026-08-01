@@ -37,9 +37,10 @@ from circuitcanvas.domain.components import Capacitor, Inductor, Switch
 from circuitcanvas.domain.layout import BATTERY_POSITION
 from circuitcanvas.domain.serialization import CircuitFileError, load_circuit, save_circuit
 from circuitcanvas.examples import EXAMPLES, Example, load_example
+from circuitcanvas.formatting import format_si
 from circuitcanvas.solver.equations import EquationLine, build_equation_report
 from circuitcanvas.solver.results import BranchResult, SimulationResult
-from circuitcanvas.solver.validation import Diagnostic, blocking_parts, bypassing_ammeters
+from circuitcanvas.solver.validation import Diagnostic
 from circuitcanvas.solver.wire_flow import reconstruct_wire_flows
 from circuitcanvas.study.notation import (
     TypedCircuit,
@@ -51,22 +52,16 @@ from circuitcanvas.study.worked import solve_by_hand
 
 from .analysis_panel import AnalysisPanel
 from .circuit_bar import CircuitBar
-from .circuit_scene import CircuitScene, CircuitView
+from .circuit_scene import CircuitScene
+from .circuit_view import CircuitView
 from .details_panel import DetailsPanel
 from .equation_panel import EquationPanel
 from .export import export_all_branches_csv, export_branch_csv, export_scene_png
-from .formatting import format_si
 from .goal_dialog import GoalDialog
 from .help import ABOUT_HTML, QUICK_START_HTML, HelpDialog, shortcuts_html
 from .icons import icon
 from .inspector import ComponentInspector
-from .messages import (
-    describe,
-    describe_blocked,
-    describe_bypassed,
-    describe_bypassing_ammeters,
-    describe_open_switches,
-)
+from .messages import describe, describe_zero_readings
 from .palette import ComponentPalette
 from .playback import PlaybackController
 from .report import export_solution_pdf
@@ -75,23 +70,6 @@ from .simulation_controller import SimulationController
 from .solution_html import solution_text
 from .theme import KIND_NAMES
 from .time_bar import TimeBar
-
-
-def _same_electrics(left: CircuitSnapshot, right: CircuitSnapshot) -> bool:
-    """Whether two snapshots are the same circuit, however differently laid out."""
-
-    def parts(snapshot: CircuitSnapshot) -> tuple[object, ...]:
-        return tuple(
-            (part.id, part.kind, part.node_a, part.node_b, part.value)
-            for part in snapshot.components
-        )
-
-    return (
-        left.source == right.source
-        and left.settings == right.settings
-        and left.nodes == right.nodes
-        and parts(left) == parts(right)
-    )
 
 
 class MainWindow(QMainWindow):
@@ -675,7 +653,7 @@ class MainWindow(QMainWindow):
         if (
             self.current_result is not None
             and self._result_snapshot is not None
-            and _same_electrics(snapshot, self._result_snapshot)
+            and snapshot.same_electrics(self._result_snapshot)
         ):
             # Moved, rotated or rerouted: the numbers still hold, so keep them
             # (and keep playing) instead of blanking everything for a re-solve.
@@ -781,7 +759,7 @@ class MainWindow(QMainWindow):
             self.view.show_all_if_hidden()
             return
         component = self.circuit.components[component_id]
-        self.scene.insert_component_for_test(component.kind, parallel_to=component_id)
+        self.scene.insert_unwired_component(component.kind, parallel_to=component_id)
 
     def _source_changed(self, voltage: float) -> None:
         # Typing "17" fires 1 then 17; arrow clicks fire repeatedly. Merge them
@@ -843,7 +821,7 @@ class MainWindow(QMainWindow):
             if self._changes_with_time()
             else "<b>Steps</b>, below the circuit, shows how to work it out by hand."
         )
-        note = self._zero_reading_note()
+        note = describe_zero_readings(self.circuit.snapshot())
         if note:
             # Solved, but a zero reading with no explanation looks like a bug.
             self.view.show_banner("info", note)
@@ -856,32 +834,6 @@ class MainWindow(QMainWindow):
         self._show_time_index(index)
         if not self._equations_visible():
             self._refresh_equations()
-
-    def _zero_reading_note(self) -> str:
-        """Why some readings are zero: a bypassed part, an open switch, a voltmeter in series."""
-        snapshot = self.circuit.snapshot()
-        notes = []
-        ammeters, shorted = bypassing_ammeters(snapshot)
-        if ammeters:
-            notes.append(describe_bypassing_ammeters(ammeters, shorted))
-        bypassed = tuple(
-            component.id
-            for component in snapshot.components
-            if component.node_a == component.node_b
-        )
-        if bypassed:
-            notes.append(describe_bypassed(bypassed))
-        open_switches = tuple(
-            component.id
-            for component in snapshot.components
-            if isinstance(component, Switch) and not component.closed
-        )
-        blockers = blocking_parts(snapshot)
-        if blockers:
-            notes.append(describe_blocked(blockers, open_switches))
-        elif open_switches:
-            notes.append(describe_open_switches(open_switches))
-        return " ".join(notes)
 
     def _apply_diagnostics(self, revision: int, diagnostics: tuple[Diagnostic, ...]) -> None:
         if revision != self.circuit.revision:

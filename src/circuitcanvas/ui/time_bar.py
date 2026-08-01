@@ -6,7 +6,8 @@ import numpy as np
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QSlider, QToolButton, QWidget
 
-from .formatting import format_si
+from circuitcanvas.formatting import format_si
+
 from .icons import icon
 from .theme import TEXT_MUTED
 

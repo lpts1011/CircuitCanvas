@@ -10,7 +10,6 @@ __all__ = [
     "is_octilinear",
     "normalized_octilinear_polyline",
     "octilinear_route",
-    "project_to_octilinear",
     "project_to_polyline",
     "simplify_polyline",
     "split_polyline",
@@ -25,24 +24,6 @@ def is_octilinear(start: Point, end: Point, tolerance: float = TOLERANCE) -> boo
     dx = end[0] - start[0]
     dy = end[1] - start[1]
     return abs(dx) <= tolerance or abs(dy) <= tolerance or abs(abs(dx) - abs(dy)) <= tolerance
-
-
-def project_to_octilinear(origin: Point, point: Point) -> Point:
-    """Project a point onto the closest permitted infinite axis through origin."""
-    dx = point[0] - origin[0]
-    dy = point[1] - origin[1]
-    rising = (dx + dy) / 2.0
-    falling = (dx - dy) / 2.0
-    candidates = (
-        (point[0], origin[1]),
-        (origin[0], point[1]),
-        (origin[0] + rising, origin[1] + rising),
-        (origin[0] + falling, origin[1] - falling),
-    )
-    return min(
-        candidates,
-        key=lambda candidate: (candidate[0] - point[0]) ** 2 + (candidate[1] - point[1]) ** 2,
-    )
 
 
 def octilinear_route(start: Point, end: Point) -> tuple[Point, ...]:

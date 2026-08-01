@@ -21,7 +21,7 @@ def test_scene_starts_with_battery_and_open_drop_target(qtbot) -> None:
 def test_scene_accepts_more_than_one_component_of_each_kind(qtbot) -> None:
     scene = CircuitScene(Circuit.new(12.0))
     ids = [
-        scene.insert_component_for_test(kind)
+        scene.insert_unwired_component(kind)
         for kind in ("resistor", "resistor", "capacitor", "inductor", "capacitor")
     ]
 
@@ -31,8 +31,8 @@ def test_scene_accepts_more_than_one_component_of_each_kind(qtbot) -> None:
 
 def test_parallel_drop_reuses_selected_component_endpoints(qtbot) -> None:
     scene = CircuitScene(Circuit.new())
-    resistor = scene.insert_component_for_test("resistor")
-    capacitor = scene.insert_component_for_test("capacitor", parallel_to=resistor)
+    resistor = scene.insert_unwired_component("resistor")
+    capacitor = scene.insert_unwired_component("capacitor", parallel_to=resistor)
 
     assert (
         scene.circuit.components[resistor].endpoints
@@ -42,7 +42,7 @@ def test_parallel_drop_reuses_selected_component_endpoints(qtbot) -> None:
 
 def test_result_updates_component_annotation(qtbot) -> None:
     scene = CircuitScene(Circuit.new(10.0))
-    resistor = scene.insert_component_for_test("resistor")
+    resistor = scene.insert_unwired_component("resistor")
     result = simulate(scene.circuit.snapshot())
 
     scene.set_result(result, len(result.time) - 1)
@@ -53,11 +53,11 @@ def test_result_updates_component_annotation(qtbot) -> None:
 
 def test_canvas_expands_for_many_series_and_parallel_components(qtbot) -> None:
     scene = CircuitScene(Circuit.new())
-    first = scene.insert_component_for_test("resistor")
+    first = scene.insert_unwired_component("resistor")
     for _ in range(8):
-        scene.insert_component_for_test("resistor")
+        scene.insert_unwired_component("resistor")
     for _ in range(5):
-        scene.insert_component_for_test("capacitor", parallel_to=first)
+        scene.insert_unwired_component("capacitor", parallel_to=first)
 
     item_bounds = scene.itemsBoundingRect()
 
@@ -81,7 +81,7 @@ def test_scene_connects_arbitrary_component_terminals(qtbot) -> None:
     r1 = scene.insert_component_at("resistor", QPointF(360.0, 180.0))
     r2 = scene.insert_component_at("resistor", QPointF(580.0, 300.0))
 
-    wire_id = scene.connect_for_test(TerminalRef(r1, "b"), TerminalRef(r2, "a"))
+    wire_id = scene.connect_endpoints(TerminalRef(r1, "b"), TerminalRef(r2, "a"))
 
     assert wire_id in scene.wire_items
     assert scene.circuit.wires[wire_id].start == TerminalRef(r1, "b")
@@ -116,7 +116,10 @@ def test_junction_dot_is_a_wire_start_and_end_target(qtbot) -> None:
     )
     scene.rebuild()
 
-    assert scene._endpoint_for_item(scene.junction_items[junction_id]) == JunctionRef(junction_id)
+    # Pressing on the dot starts a wire there, and a wire can end on it.
+    assert scene.junction_items[junction_id].junction_id == junction_id
+    end = scene.connect_endpoints(TerminalRef(resistor, "a"), JunctionRef(junction_id))
+    assert scene.circuit.wires[end].end == JunctionRef(junction_id)
 
 
 def test_route_handle_move_is_projected_back_to_its_wire(qtbot) -> None:
@@ -164,14 +167,6 @@ def test_component_inserted_on_vertical_wire_rotates_90_degrees(qtbot) -> None:
         for item in scene.wire_items.values()
         for left, right in zip(item.polyline_points(), item.polyline_points()[1:], strict=False)
     )
-
-
-def test_free_wire_endpoint_snaps_to_nearest_allowed_direction(qtbot) -> None:
-    scene = CircuitScene(Circuit.starter_loop())
-
-    snapped = scene._snapped_endpoint(QPointF(0.0, 0.0), QPointF(20.0, 7.0))
-
-    assert snapped == QPointF(20.0, 0.0)
 
 
 def test_new_route_handle_is_projected_onto_wire(qtbot) -> None:

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from circuitcanvas.domain.circuit import CircuitSnapshot
 from circuitcanvas.domain.components import Ammeter, Resistor, Switch, Voltmeter
+from circuitcanvas.formatting import format_component_value, format_si, parse_quantity
 from circuitcanvas.study.goal import (
     MAIN,
     QUANTITIES,
@@ -28,8 +29,6 @@ from circuitcanvas.study.goal import (
     with_value,
 )
 from circuitcanvas.study.worked import time_constant
-
-from .formatting import format_component_value, format_si, parse_quantity
 
 _UNITS = {"current": "A", "voltage": "V", "power": "W", "time constant": "s"}
 _EXAMPLES = {"current": "20 mA", "voltage": "5 V", "power": "250 mW", "time constant": "10 ms"}

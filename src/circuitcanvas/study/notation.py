@@ -22,7 +22,7 @@ from circuitcanvas.domain.layout import (
     COMPONENT_HALF_LENGTH,
 )
 from circuitcanvas.domain.wiring import EndpointRef, Junction, JunctionRef, Point, TerminalRef, Wire
-from circuitcanvas.ui.formatting import format_si, parse_quantity
+from circuitcanvas.formatting import format_si, parse_quantity
 
 MAX_PARTS = 60
 

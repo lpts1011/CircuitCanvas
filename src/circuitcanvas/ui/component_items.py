@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
 
 from circuitcanvas.domain.components import Battery, Component, Lamp, Switch
 from circuitcanvas.domain.wiring import TerminalRef
+from circuitcanvas.formatting import format_component_value, format_si
 
-from .formatting import format_component_value, format_si
 from .icons import draw_component_symbol
 from .theme import (
     ACCENT,
