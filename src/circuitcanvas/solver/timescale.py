@@ -50,12 +50,6 @@ def nice_ceil(value: float) -> float:
     return 10.0 * base
 
 
-def estimate_time_span(system: MNASystem, samples: int = 1000) -> float | None:
-    """Return a span covering the slowest dynamics, or None for a circuit without any."""
-    estimate = time_span_estimate(system, samples)
-    return None if estimate is None else estimate[0]
-
-
 def time_span_estimate(system: MNASystem, samples: int = 1000) -> tuple[float, bool] | None:
     """The automatic span, and whether it was shortened to keep ringing visible.
 

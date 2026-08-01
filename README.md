@@ -155,7 +155,7 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q
 python -m build
 ```
 
-The suite covers free graph edits, schema migration, MNA stamps, analytical transients, KCL/KVL residuals, ideal-wire flow reconstruction, GUI interaction, animation, stale background results, exports, and example circuits.
+The suite covers free graph edits, schema migration, worked solutions on random circuits, typed circuits, MNA stamps, analytical transients, KCL/KVL residuals, ideal-wire flow reconstruction, GUI interaction, animation, stale background results, exports, and example circuits.
 
 ### Build the apps
 
@@ -171,8 +171,8 @@ On macOS this creates `dist/CircuitCanvas.app`; on Windows, `dist/CircuitCanvas/
 2. Push a tag with that version:
 
    ```bash
-   git tag v0.4.2
-   git push origin v0.4.2
+   git tag v0.5.0
+   git push origin v0.5.0
    ```
 
 3. The [Release workflow](.github/workflows/release.yml) runs the checks, builds the macOS and Windows apps (and checks that each one starts), builds the Python wheel, and opens a **draft** GitHub Release with notes taken from the changelog. Review it and click **Publish**.

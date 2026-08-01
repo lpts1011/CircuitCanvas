@@ -169,7 +169,7 @@ ABOUT_HTML = (
     _STYLE
     + f"""
 <h2>CircuitCanvas {escape(__version__)}</h2>
-<p>An interactive circuit builder and time-domain simulator: resistors, lamps,
+<p>Type or draw a circuit and get the answer with its working: resistors, lamps,
 capacitors, inductors, batteries, switches and meters.</p>
 <p class="muted">Circuits are solved with Modified Nodal Analysis and implicit
 trapezoidal integration, with no external simulator.</p>

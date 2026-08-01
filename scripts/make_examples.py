@@ -69,6 +69,43 @@ def build_series_parallel() -> CircuitScene:
     return scene
 
 
+def click_together(*kinds: str, voltage: float = 12.0) -> CircuitScene:
+    """Parts added in series one after another, as clicking them in the app does."""
+    scene = CircuitScene(Circuit.starter_loop(voltage))
+    for kind in kinds:
+        scene.add_component_in_series(kind)
+    return scene
+
+
+def build_lamps() -> CircuitScene:
+    """One lamp in series with two in parallel."""
+    scene = click_together("lamp", "lamp")
+    scene.duplicate_parallel("LP2")
+    return scene
+
+
+def build_meters() -> CircuitScene:
+    """An ammeter in the loop, and a voltmeter across the larger of two resistors."""
+    scene = click_together("resistor", "ammeter", "resistor")
+    scene.command_stack.update_value("R2", 200.0)
+    scene.duplicate_parallel("R2", "voltmeter")
+    return scene
+
+
+def build_switch() -> CircuitScene:
+    """A lamp and an open switch, with a voltmeter across the gap."""
+    scene = click_together("lamp", "switch")
+    scene.duplicate_parallel("S1", "voltmeter")
+    scene.command_stack.update_value("S1", 0.0)
+    return scene
+
+
+def build_two_batteries() -> CircuitScene:
+    scene = click_together("lamp", "battery")
+    scene.command_stack.update_value("LP1", 18.0)
+    return scene
+
+
 def main() -> int:
     app = QApplication([])
     examples = {
@@ -79,6 +116,10 @@ def main() -> int:
         "rlc-underdamped.json": build_loop(
             10.0, [("resistor", 10.0), ("inductor", 0.05)], [("capacitor", 100e-6)]
         ),
+        "lamps-series-parallel.json": build_lamps(),
+        "meters.json": build_meters(),
+        "switch.json": build_switch(),
+        "two-batteries.json": build_two_batteries(),
     }
     for filename, scene in examples.items():
         save_circuit(TARGET / filename, scene.circuit)

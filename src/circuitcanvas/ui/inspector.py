@@ -25,8 +25,8 @@ from circuitcanvas.domain.components import (
     ComponentKind,
     Switch,
 )
+from circuitcanvas.formatting import BASE_UNITS, format_component_value, format_si, parse_quantity
 
-from .formatting import BASE_UNITS, format_component_value, format_si, parse_quantity
 from .theme import DANGER
 
 _UNITS = {

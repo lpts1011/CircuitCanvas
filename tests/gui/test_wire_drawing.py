@@ -4,7 +4,8 @@ from PySide6.QtTest import QTest
 from circuitcanvas.domain.circuit import Circuit
 from circuitcanvas.domain.wiring import JunctionRef, TerminalRef
 from circuitcanvas.solver.validation import validate
-from circuitcanvas.ui.circuit_scene import CircuitScene, CircuitView
+from circuitcanvas.ui.circuit_scene import CircuitScene
+from circuitcanvas.ui.circuit_view import CircuitView
 
 
 def _scene_with_loose_capacitor() -> tuple[CircuitScene, str]:

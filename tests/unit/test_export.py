@@ -8,7 +8,7 @@ from circuitcanvas.ui.export import export_branch_csv, export_scene_png
 
 def test_csv_has_aligned_physical_columns(tmp_path, qtbot) -> None:
     scene = CircuitScene(Circuit.new(10.0))
-    component_id = scene.insert_component_for_test("resistor")
+    component_id = scene.insert_unwired_component("resistor")
     result = simulate(scene.circuit.snapshot())
     path = tmp_path / "R1.csv"
 
@@ -23,7 +23,7 @@ def test_csv_has_aligned_physical_columns(tmp_path, qtbot) -> None:
 
 def test_scene_png_is_non_empty(tmp_path, qtbot) -> None:
     scene = CircuitScene(Circuit.new())
-    scene.insert_component_for_test("resistor")
+    scene.insert_unwired_component("resistor")
     path = tmp_path / "circuit.png"
 
     export_scene_png(path, scene)

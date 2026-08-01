@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+CircuitCanvas now solves circuit problems, not only simulates them: type a circuit, read
+the worked steps, and save them as a PDF. It also has a new look and eight kinds of part.
 
 ### Added
 
