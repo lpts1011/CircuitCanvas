@@ -105,7 +105,7 @@ class CircuitScene(QGraphicsScene):
         # report only the selection that survives the rebuild.
         self._suppress_selection_signal = True
         try:
-            if self._uses_free_wiring():
+            if self.uses_free_wiring():
                 self._rebuild_free()
             else:
                 self._rebuild_legacy()
@@ -115,7 +115,7 @@ class CircuitScene(QGraphicsScene):
             self._suppress_selection_signal = False
         self._selection_updated()
 
-    def _uses_free_wiring(self) -> bool:
+    def uses_free_wiring(self) -> bool:
         return bool(
             self.circuit.wires
             or self.circuit.junctions
@@ -208,7 +208,11 @@ class CircuitScene(QGraphicsScene):
 
         for index, component in enumerate(self.circuit.components.values()):
             component_item = ComponentItem(component)
-            position = self.circuit.positions.get(component.id, (360.0 + index * 210.0, 220.0))
+            # A file may not say where a part goes. Remember where it was drawn, since
+            # every later edit (copying, deleting, moving) starts from there.
+            position = self.circuit.positions.setdefault(
+                component.id, (360.0 + index * 210.0, 220.0)
+            )
             component_item.setPos(*position)
             component_item.setRotation(self.circuit.rotations.get(component.id, component.rotation))
             component_item.moved.connect(self._component_moved)
@@ -294,6 +298,13 @@ class CircuitScene(QGraphicsScene):
         self.set_drop_highlight(None)
         if self.circuit.positions.get(component_id) == (x, y):
             return  # A click, not a move: nothing changed.
+        together = self._moved_with(component_id)
+        if together:
+            self.command_stack.move_components({component_id: (x, y), **together})
+            self.rebuild()
+            self._select_all_of((component_id, *together))
+            self.circuit_changed.emit(self.circuit.revision)
+            return
         if self.is_unwired(component_id):
             target = self.join_target(QPointF(x, y), self.SNAP_DISTANCE, exclude=component_id)
             if target is not None:
@@ -307,6 +318,25 @@ class CircuitScene(QGraphicsScene):
         self.command_stack.move_component(component_id, (x, y))
         self.rebuild()
         self.circuit_changed.emit(self.circuit.revision)
+
+    def _moved_with(self, component_id: str) -> dict[str, tuple[float, float]]:
+        """The other selected components, which Qt drags along, and where they are now."""
+        moved = {}
+        for item in self.selectedItems():
+            if isinstance(item, ComponentItem) and item.component.id != component_id:
+                spot = (item.scenePos().x(), item.scenePos().y())
+                if self.circuit.positions.get(item.component.id) != spot:
+                    moved[item.component.id] = spot
+        return moved
+
+    def _select_all_of(self, component_ids: tuple[str, ...]) -> None:
+        self._suppress_selection_signal = True
+        try:
+            for component_id in component_ids:
+                self.component_items[component_id].setSelected(True)
+        finally:
+            self._suppress_selection_signal = False
+        self._selection_updated()
 
     def component_dragging(self, item: ComponentItem) -> None:
         """While a loose component is dragged, light up the wire it would join."""

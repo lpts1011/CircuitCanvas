@@ -130,3 +130,8 @@ def test_a_bridge_cannot_be_written() -> None:
     ):
         circuit.add_component(Resistor(name, a, b, 100.0))
     assert write_circuit(circuit.snapshot()) is None
+
+
+@pytest.mark.parametrize("text", [" V1 = 9 V: 100", "v1=9V: 100", "V1 9 V : 100"])
+def test_the_battery_may_be_named(text: str) -> None:
+    assert parse_circuit(text).voltage == 9.0

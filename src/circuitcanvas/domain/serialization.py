@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from collections.abc import Mapping
@@ -11,7 +12,7 @@ from typing import Any
 
 from .circuit import Circuit, SimulationSettings
 from .components import ComponentKind, VoltageSource, make_component
-from .wiring import EndpointRef, Junction, JunctionRef, TerminalRef, Wire
+from .wiring import EndpointRef, Junction, JunctionRef, Point, TerminalRef, Wire
 
 SCHEMA_VERSION = 3
 #: Files with only resistors, capacitors and inductors are still written as
@@ -43,6 +44,13 @@ def _endpoint_from_dict(payload: Mapping[str, Any]) -> EndpointRef:
     if payload.get("type") == "junction":
         return JunctionRef(str(payload["id"]))
     raise ValueError(f"Unknown endpoint type: {payload.get('type')}")
+
+
+def _point(value: Any) -> Point:
+    point = (float(value[0]), float(value[1]))
+    if not all(math.isfinite(coordinate) for coordinate in point):
+        raise ValueError(f"Not a place on the canvas: {value}")
+    return point
 
 
 def circuit_to_dict(circuit: Circuit) -> dict[str, Any]:
@@ -140,19 +148,17 @@ def circuit_from_dict(payload: Mapping[str, Any]) -> Circuit:
                 prefix, number = named[1], int(named[2])
                 circuit._id_counters[prefix] = max(circuit._id_counters.get(prefix, 0), number)
         circuit.positions = {
-            str(key): (float(value[0]), float(value[1]))
-            for key, value in payload.get("positions", {}).items()
+            str(key): _point(value) for key, value in payload.get("positions", {}).items()
         }
         circuit.rotations = {
             str(key): int(value) % 360 for key, value in payload.get("rotations", {}).items()
         }
         if version >= _BASIC_SCHEMA_VERSION:
             for data in payload.get("junctions", []):
-                position = data["position"]
-                junction = Junction(str(data["id"]), (float(position[0]), float(position[1])))
+                junction = Junction(str(data["id"]), _point(data["position"]))
                 circuit.junctions[junction.id] = junction
             for data in payload.get("wires", []):
-                route = tuple((float(point[0]), float(point[1])) for point in data.get("route", []))
+                route = tuple(_point(point) for point in data.get("route", []))
                 wire = Wire(
                     str(data["id"]),
                     _endpoint_from_dict(data["start"]),
@@ -177,7 +183,7 @@ def circuit_from_dict(payload: Mapping[str, Any]) -> Circuit:
         _check_wiring(circuit)
         circuit.revision = 0
         return circuit
-    except (KeyError, TypeError, ValueError, IndexError) as exc:
+    except (AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError) as exc:
         if isinstance(exc, CircuitFileError):
             raise
         raise CircuitFileError(f"Malformed circuit file: {exc}") from exc
@@ -253,8 +259,9 @@ def save_circuit(path: str | Path, circuit: Circuit) -> None:
 
 def load_circuit(path: str | Path) -> Circuit:
     try:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        # "-sig" also accepts the byte-order mark some Windows editors add.
+        payload = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, RecursionError, ValueError) as exc:  # ValueError: not text, or not JSON.
         raise CircuitFileError(f"Could not read circuit file: {exc}") from exc
     if not isinstance(payload, dict):
         raise CircuitFileError("Circuit file root must be a JSON object")

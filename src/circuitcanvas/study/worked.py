@@ -350,6 +350,8 @@ def _node_steps(branches: list[Branch], ground: str) -> tuple[list[Step], dict[s
             near = written(here)
             if far == "0":
                 difference = near if " " not in near else f"({near})"
+            elif far[0] == "−":
+                difference = f"({near} + {far[1:]})"
             else:
                 difference = f"({near} − {far if ' ' not in far or far[0] != 'V' else f'({far})'})"
             terms[row].append(f"{difference}/{ohms(branch.resistance)}")
@@ -554,7 +556,7 @@ def _seen_by(snapshot: CircuitSnapshot, part: Component) -> tuple[Step, float] |
         return Step(
             f"Resistance seen by {part.id}", tuple(lines), (part.id, *across[0].parts())
         ), across[0].resistance
-    # Not reducible, or with spare parts hanging off: drive 1 A through and read V.
+    # Not reducible: drive 1 A through and read V.
     nodes = sorted({node for branch in state.branches for node in (branch.a, branch.b)} - {b})
     if a not in nodes:
         return None

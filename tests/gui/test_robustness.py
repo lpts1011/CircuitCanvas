@@ -6,9 +6,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
 from circuitcanvas.domain.circuit import Circuit
+from circuitcanvas.domain.components import Resistor
 from circuitcanvas.domain.serialization import (
     CircuitFileError,
     circuit_to_dict,
@@ -17,6 +20,7 @@ from circuitcanvas.domain.serialization import (
 )
 from circuitcanvas.domain.wiring import Junction, JunctionRef, TerminalRef, Wire
 from circuitcanvas.solver.transient import simulate
+from circuitcanvas.study.notation import parse_circuit
 from circuitcanvas.ui.circuit_scene import CircuitScene
 from circuitcanvas.ui.main_window import MainWindow
 from circuitcanvas.ui.simulation_controller import SimulationController
@@ -374,3 +378,78 @@ def test_table_shows_values_with_units(qtbot) -> None:
     text = panel.table_model.data(panel.table_model.index(1, 2), Qt.ItemDataRole.DisplayRole)
 
     assert text == "10 μA"
+
+
+def test_dragging_a_selection_moves_every_part_in_it(qtbot) -> None:
+    window = MainWindow(debounce_ms=0)
+    qtbot.addWidget(window)
+    window.show()
+    window.build_typed(parse_circuit("12 V: 100 + 200 + 300"))
+    QApplication.processEvents()
+    scene, view = window.scene, window.view
+    before = dict(window.circuit.positions)
+
+    def spot(name: str) -> QPoint:
+        return view.mapFromScene(scene.component_items[name].scenePos() + QPointF(0, -30))
+
+    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    QTest.mouseClick(view.viewport(), left, none, spot("R1"))
+    QTest.mouseClick(view.viewport(), left, Qt.KeyboardModifier.ControlModifier, spot("R2"))
+    start = spot("R2")
+    QTest.mousePress(view.viewport(), left, none, start)
+    for step in range(1, 6):
+        QTest.mouseMove(view.viewport(), start + QPoint(0, 12 * step))
+    QTest.mouseRelease(view.viewport(), left, none, start + QPoint(0, 60))
+
+    after = window.circuit.positions
+    shift = after["R2"][1] - before["R2"][1]
+    assert shift > 20
+    assert after["R1"] == pytest.approx((before["R1"][0], before["R1"][1] + shift))
+    assert after["R3"] == before["R3"]
+    window.undo()
+    assert window.circuit.positions == before  # One gesture, one undo step.
+
+
+def test_parallel_copy_works_after_every_wire_was_deleted(qtbot) -> None:
+    window = MainWindow(debounce_ms=0)
+    qtbot.addWidget(window)
+    window.add_component("resistor")
+    window.scene.clearSelection()
+    for wire in window.scene.wire_items.values():
+        wire.setSelected(True)
+    window.scene.delete_selected()
+    assert not window.circuit.wires
+
+    window._duplicate_parallel("R1")
+    window._duplicate_parallel("R2")
+
+    assert set(window.circuit.positions) == {"R1", "R2", "R3"}
+    assert len(set(window.circuit.positions.values())) == 3
+
+
+def test_a_file_without_positions_can_be_edited(qtbot, tmp_path) -> None:
+    circuit = Circuit.new(12.0)
+    circuit.add_component(Resistor("R1", "n_pos", "n_neg", 100.0))
+    payload = {**circuit_to_dict(circuit), "schema_version": 1}
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    window = MainWindow(debounce_ms=0)
+    qtbot.addWidget(window)
+    assert window.open_path(path)
+
+    window._duplicate_parallel("R1")
+
+    assert set(window.circuit.components) == {"R1", "R2"}
+    assert window.circuit.positions["R1"] != window.circuit.positions["R2"]
+
+
+def test_tidying_a_very_large_circuit_explains_itself(qtbot) -> None:
+    window = MainWindow(debounce_ms=0)
+    qtbot.addWidget(window)
+    window.build_typed(parse_circuit("12 V: " + " + ".join(["100"] * 60)))
+    window.add_component("resistor")
+
+    window.tidy_layout()
+
+    assert "most is 60" in window.statusBar().currentMessage()
+    assert len(window.circuit.components) == 61

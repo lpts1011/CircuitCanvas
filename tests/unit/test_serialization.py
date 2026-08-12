@@ -1,4 +1,5 @@
 import json
+import math
 
 import pytest
 
@@ -124,3 +125,33 @@ def test_auto_time_span_round_trips_and_defaults_off_for_old_files(tmp_path) -> 
     payload = circuit_to_dict(circuit)
     del payload["settings"]["auto_duration"]
     assert not circuit_from_dict(payload).settings.auto_duration
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"positions": [1]},
+        {"rotations": None},
+        {"rotations": {"R1": math.inf}},
+        {"wires": [1]},
+        {"positions": {"R1": [math.nan, 0.0]}},
+        {"settings": {"duration": math.nan, "samples": 100, "method": "trapezoidal"}},
+        {"settings": {"duration": 0.1, "samples": math.inf, "method": "trapezoidal"}},
+    ],
+)
+def test_damaged_files_are_reported_not_raised(tmp_path, change) -> None:
+    payload = {**circuit_to_dict(Circuit.starter_loop()), **change}
+    path = tmp_path / "damaged.circuitcanvas"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(CircuitFileError):
+        load_circuit(path)
+
+
+@pytest.mark.parametrize("data", [b"\xff\xfe\x00\x81", b"[" * 100_000])
+def test_a_file_that_is_not_a_circuit_is_reported_not_raised(tmp_path, data: bytes) -> None:
+    path = tmp_path / "photo.circuitcanvas"
+    path.write_bytes(data)
+
+    with pytest.raises(CircuitFileError):
+        load_circuit(path)

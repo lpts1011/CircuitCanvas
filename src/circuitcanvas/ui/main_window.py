@@ -43,6 +43,7 @@ from circuitcanvas.solver.results import BranchResult, SimulationResult
 from circuitcanvas.solver.validation import Diagnostic
 from circuitcanvas.solver.wire_flow import reconstruct_wire_flows
 from circuitcanvas.study.notation import (
+    NotationError,
     TypedCircuit,
     build_circuit,
     parse_circuit,
@@ -593,7 +594,12 @@ class MainWindow(QMainWindow):
                 "Only circuits made of series and parallel parts can be tidied.", 6000
             )
             return
-        self.build_typed(parse_circuit(text))
+        try:
+            typed = parse_circuit(text)
+        except NotationError as problem:  # More parts than a typed circuit may have, say.
+            self.statusBar().showMessage(f"Cannot tidy this circuit. {problem}", 6000)
+            return
+        self.build_typed(typed)
 
     def find_value(self) -> None:
         if self.current_result is None or not self.circuit.components:
@@ -754,7 +760,7 @@ class MainWindow(QMainWindow):
         self.scene.delete_selected()
 
     def _duplicate_parallel(self, component_id: str) -> None:
-        if self.circuit.wires:
+        if self.scene.uses_free_wiring():
             self.scene.duplicate_parallel(component_id)
             self.view.show_all_if_hidden()
             return

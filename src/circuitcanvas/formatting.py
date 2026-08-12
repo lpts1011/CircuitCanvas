@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 
 _PREFIXES = (
     (1e9, "G"),
@@ -98,13 +98,13 @@ def parse_quantity(text: str, unit: str) -> ParsedQuantity:
     cleaned = text.strip().replace("µ", "μ").replace("Ω", "Ω")
     match = _RKM.fullmatch(cleaned)
     if match is not None:
-        number = Decimal(f"{match[1]}.{match[3]}")
+        digits = f"{match[1]}.{match[3]}"
         suffix = match[2] + match[4]
     else:
         match = _NUMBER.fullmatch(cleaned)
         if match is None:
             raise ValueError(f"Not a number: {text!r}")
-        number = Decimal(match[1])
+        digits = match[1]
         suffix = match[2]
     suffix = suffix.replace(" ", "")
     has_unit = False
@@ -115,7 +115,10 @@ def parse_quantity(text: str, unit: str) -> ParsedQuantity:
             break
     if suffix not in _INPUT_PREFIXES:
         raise ValueError(f"Unknown unit prefix in {text!r}")
-    value = float(number.scaleb(_INPUT_PREFIXES[suffix]))
+    try:
+        value = float(Decimal(digits).scaleb(_INPUT_PREFIXES[suffix]))
+    except DecimalException:  # An exponent beyond anything Decimal can hold.
+        raise ValueError(f"Not a finite number: {text!r}") from None
     if not math.isfinite(value):
         raise ValueError(f"Not a finite number: {text!r}")
     return ParsedQuantity(value, bool(suffix) or has_unit)

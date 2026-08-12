@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 
 from .components import Component, VoltageSource
@@ -18,8 +19,8 @@ class SimulationSettings:
     auto_duration: bool = False
 
     def __post_init__(self) -> None:
-        if self.duration <= 0:
-            raise ValueError("Simulation duration must be positive")
+        if not math.isfinite(self.duration) or self.duration <= 0:
+            raise ValueError("Simulation duration must be positive and finite")
         if self.samples < 2:
             raise ValueError("Simulation samples must be at least 2")
         if self.method not in {"trapezoidal", "backward-euler"}:
