@@ -130,3 +130,62 @@ def test_a_bridge_cannot_be_written() -> None:
     ):
         circuit.add_component(Resistor(name, a, b, 100.0))
     assert write_circuit(circuit.snapshot()) is None
+
+
+@pytest.mark.parametrize("text", [" V1 = 9 V: 100", "v1=9V: 100", "V1 9 V : 100"])
+def test_the_battery_may_be_named(text: str) -> None:
+    assert parse_circuit(text).voltage == 9.0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "12V 100 + 200",
+        "12 V, 100 + 200",
+        "12 volts: 100R + 200 ohms",
+        "12V(100 + 200)",
+        "V1 = 12V 100 + 200",
+    ],
+)
+def test_common_ways_to_write_the_same_circuit(text: str) -> None:
+    typed = parse_circuit(text)
+
+    assert typed.voltage == 12.0
+    assert [part.value for part in typed.tree.items] == [100.0, 200.0]
+
+
+def test_a_battery_in_the_loop_is_not_taken_for_the_main_one() -> None:
+    typed = parse_circuit("6V + 100")
+
+    assert typed.voltage is None
+    assert typed.tree.items[0].kind is ComponentKind.BATTERY
+
+
+def test_a_prefix_without_a_unit_asks_for_one() -> None:
+    with pytest.raises(NotationError, match="0.1uF for a capacitor"):
+        parse_circuit("12 V: 1k + 0.1u")
+
+
+@pytest.mark.parametrize(
+    ("text", "closed", "moment"),
+    [
+        ("switch opens 50ms", True, 0.05),
+        ("switch closes at 2 s", False, 2.0),
+        ("S1 = opens after 10us", True, 1e-5),
+        ("Switch Opens 1 second", True, 1.0),
+    ],
+)
+def test_a_switch_may_flip_at_a_time(text: str, closed: bool, moment: float) -> None:
+    circuit = build_circuit(parse_circuit(f"12 V: {text} + 100"), 12.0, SETTINGS)
+    switch = circuit.components["S1"]
+
+    assert (switch.closed, switch.flips_at) == (closed, pytest.approx(moment))
+    written = write_circuit(circuit.snapshot())
+    again = build_circuit(parse_circuit(written), 12.0, SETTINGS)
+    assert again.components["S1"] == switch
+
+
+@pytest.mark.parametrize("text", ["switch opens", "switch opens soon", "switch opens 0s"])
+def test_a_flip_needs_a_real_time(text: str) -> None:
+    with pytest.raises(NotationError):
+        parse_circuit(f"12 V: {text} + 100")

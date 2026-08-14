@@ -38,7 +38,9 @@ class GoalDialog(QDialog):
     #: Part name and the value to give it.
     value_chosen = Signal(str, float)
 
-    def __init__(self, snapshot: CircuitSnapshot, selected: str | None, parent: QWidget) -> None:
+    def __init__(
+        self, snapshot: CircuitSnapshot, selected: str | None, parent: QWidget, note: str = ""
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Find a Value")
         self.setMinimumWidth(470)
@@ -84,6 +86,11 @@ class GoalDialog(QDialog):
         buttons.addWidget(self.find_button)
         buttons.addWidget(close)
         layout.addLayout(buttons)
+        if note:
+            hint = QLabel(note)
+            hint.setObjectName("hint")
+            hint.setWordWrap(True)
+            layout.addWidget(hint)
         self.answer = QLabel()
         self.answer.setWordWrap(True)
         layout.addWidget(self.answer)

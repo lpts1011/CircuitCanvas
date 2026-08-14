@@ -131,23 +131,33 @@ def find_value(snapshot: CircuitSnapshot, goal: Goal) -> GoalAnswer | None:
     if largest - smallest <= 1e-6 * max(largest, 1e-12):
         return None
 
-    # A peak between grid points (maximum power) must be found, or a target just
-    # below it would be missed on both sides.
+    # A turning point between grid points must be found, or a target close to it would
+    # be missed on both sides: a peak (maximum power), or a dip (a balanced bridge,
+    # two batteries that cancel).
     peak = int(values.argmax())
     best = None
     points = [float(position) for position in grid]
-    if 0 < peak < len(grid) - 1:
-        top = minimize_scalar(
-            lambda position: -result(position),
-            bounds=(grid[peak - 1], grid[peak + 1]),
+    rounding = 1e-9 * largest  # A curve that levels off also "turns" by rounding.
+    for index in range(1, len(grid) - 1):
+        beside = values[[index - 1, index + 1]]
+        if values[index] > beside.max() + rounding or index == peak:
+            sign = -1.0
+        elif values[index] < beside.min() - rounding:
+            sign = 1.0
+        else:
+            continue
+        turn = minimize_scalar(
+            lambda position, sign=sign: sign * result(position),
+            bounds=(grid[index - 1], grid[index + 1]),
             method="bounded",
             options={"xatol": 1e-10},
         )
-        largest = max(largest, -float(top.fun))
-        # Only a real peak: a curve that levels off also "peaks" by rounding.
-        if largest > 1.001 * max(values[0], values[-1]):
-            best = float(f"{10.0 ** float(top.x):.6g}")
-            points = sorted([*points, float(top.x)])
+        reached = sign * float(turn.fun)
+        points.append(float(turn.x))
+        smallest, largest = min(smallest, reached), max(largest, reached)
+        if index == peak and largest > 1.001 * max(values[0], values[-1]):
+            best = float(f"{10.0 ** float(turn.x):.6g}")
+    points.sort()
 
     if best is not None and math.isclose(goal.target, largest, rel_tol=1e-6):
         return GoalAnswer((best,), (smallest, largest), best)

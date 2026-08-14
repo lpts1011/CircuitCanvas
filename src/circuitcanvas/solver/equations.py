@@ -21,6 +21,7 @@ from circuitcanvas.domain.components import (
     Voltmeter,
     conducts,
 )
+from circuitcanvas.domain.phases import phase_at
 from circuitcanvas.formatting import format_si
 
 from .mna import assemble
@@ -81,40 +82,28 @@ def _numeric_expression(terms: list[tuple[int, float]], unit: str) -> str:
 
 
 def _edges(snapshot: CircuitSnapshot, result: SimulationResult, index: int) -> list[_Edge]:
-    previous = max(0, index - 1)
-    use_midpoint = snapshot.settings.method == "trapezoidal" and index > 0
-
-    def algebraic_value(values: np.ndarray) -> float:
-        if use_midpoint:
-            return float(values[index] + values[previous]) / 2.0
-        return float(values[index])
-
-    source_voltage = algebraic_value(
-        result.node_voltages[snapshot.source.node_a]
-    ) - algebraic_value(result.node_voltages[snapshot.source.node_b])
+    source_voltage = float(
+        result.node_voltages[snapshot.source.node_a][index]
+        - result.node_voltages[snapshot.source.node_b][index]
+    )
     edges = [
         _Edge(
             snapshot.source.id,
             snapshot.source.node_a,
             snapshot.source.node_b,
             source_voltage,
-            algebraic_value(result.source_current),
+            float(result.source_current[index]),
         )
     ]
     for component in snapshot.components:
         branch = result.branches[component.id]
-        current = (
-            float(branch.current[index])
-            if isinstance(component, Capacitor)
-            else algebraic_value(branch.current)
-        )
         edges.append(
             _Edge(
                 component.id,
                 component.node_a,
                 component.node_b,
-                algebraic_value(branch.voltage),
-                current,
+                float(branch.voltage[index]),
+                float(branch.current[index]),
                 conducts(component),
                 isinstance(component, Battery),
             )
@@ -242,12 +231,11 @@ def _law_lines(
     snapshot: CircuitSnapshot, result: SimulationResult, index: int
 ) -> tuple[EquationLine, ...]:
     lines: list[EquationLine] = []
-    dt = float(result.time[1] - result.time[0])
-    previous = max(0, index - 1)
     for component in snapshot.components:
         branch = result.branches[component.id]
         voltage = float(branch.voltage[index])
         current = float(branch.current[index])
+        rate = 0.0 if branch.rate is None else float(branch.rate[index])
         if isinstance(component, Resistor | Lamp):
             symbolic = f"V_{component.id} = {component.id}·I_{component.id}"
             residual = voltage - component.resistance * current
@@ -270,22 +258,17 @@ def _law_lines(
             substituted = f"{format_si(current, 'A')} = 0"
         elif isinstance(component, Capacitor):
             symbolic = f"I_{component.id} = {component.id}·dv_{component.id}/dt"
-            derivative = float(branch.voltage[index] - branch.voltage[previous]) / dt
-            residual = current - component.capacitance * derivative
+            residual = current - component.capacitance * rate
             substituted = (
                 f"{format_si(current, 'A')} = {format_si(component.capacitance, 'F')} · "
-                f"{format_si(derivative, 'V/s')}"
+                f"{format_si(rate, 'V/s')}"
             )
         else:
             symbolic = f"V_{component.id} = {component.id}·di_{component.id}/dt"
-            derivative = float(branch.current[index] - branch.current[previous]) / dt
-            effective_voltage = voltage
-            if snapshot.settings.method == "trapezoidal" and index > 0:
-                effective_voltage = float(branch.voltage[index] + branch.voltage[previous]) / 2.0
-            residual = effective_voltage - component.inductance * derivative
+            residual = voltage - component.inductance * rate
             substituted = (
-                f"{format_si(effective_voltage, 'V')} = {format_si(component.inductance, 'H')} · "
-                f"{format_si(derivative, 'A/s')}"
+                f"{format_si(voltage, 'V')} = {format_si(component.inductance, 'H')} · "
+                f"{format_si(rate, 'A/s')}"
             )
         lines.append(
             EquationLine(
@@ -322,8 +305,8 @@ def _differential_text(snapshot: CircuitSnapshot) -> str:
     return "\n".join(lines)
 
 
-def _descriptor_text(snapshot: CircuitSnapshot) -> str:
-    system = assemble(snapshot)
+def _descriptor_text(snapshot: CircuitSnapshot, isolated: bool) -> str:
+    system = assemble(snapshot, isolated=isolated)
     return "\n".join(
         (
             "Differential-algebraic MNA system",
@@ -337,19 +320,23 @@ def _descriptor_text(snapshot: CircuitSnapshot) -> str:
 
 
 @lru_cache(maxsize=1)
-def _system_text(snapshot: CircuitSnapshot) -> tuple[str, str]:
-    """The component equations and MNA matrices stay fixed during playback."""
-    return _differential_text(snapshot), _descriptor_text(snapshot)
+def _system_text(snapshot: CircuitSnapshot, isolated: bool) -> tuple[str, str]:
+    """The component equations and MNA matrices stay fixed until a switch flips."""
+    return _differential_text(snapshot), _descriptor_text(snapshot, isolated)
 
 
 def build_equation_report(
     snapshot: CircuitSnapshot, result: SimulationResult, time_index: int
 ) -> EquationReport:
     index = time_index % len(result.time)
+    # The laws of the circuit as it is at this moment, its switches open or closed.
+    moment = float(result.time[index])
+    snapshot = phase_at(snapshot, moment)
+    flipped = any(moment > flip * (1.0 + 1e-9) for flip in result.flips)
     edges = _edges(snapshot, result, index)
     return EquationReport(
         _kcl_lines(snapshot, edges),
         _kvl_lines(edges),
         _law_lines(snapshot, result, index),
-        *_system_text(snapshot),
+        *_system_text(snapshot, flipped),
     )

@@ -1,5 +1,51 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A switch can flip part-way through the run.** Type `switch opens 50ms` or
+  `switch closes 2 s`, or give a switch a time in the Details panel. Capacitors keep their
+  voltage and inductors their current as it flips, so a capacitor can charge and then
+  discharge. The graphs mark the moment, the switch on the canvas moves, Kirchhoff's laws
+  follow it, and **Steps** solves each part with its own time constant and formula. Files
+  with such a switch need this version; other files still open in older ones.
+- A new example, *Charging, then discharging, a capacitor*.
+- **Steps** combines capacitors, and inductors, in series and in parallel, and shares the
+  answer out again. **Find a Value** works for them too.
+- More ways to type a circuit: `4R7`, `100R`, `1,000`, `12 volts: 100` and
+  `12V 100 + 200`. A value such as `0.1u` asks for its unit.
+
+### Fixed
+
+- **Steps** says that a part is shorted instead of calling it a dead end.
+- A message above the circuit no longer covers the part it is about.
+
+- A capacitor connected straight across a battery (such as `12 V: 100 || 10uF`) made the
+  battery's current swing between large positive and negative values at every sample. It
+  now reads the steady current.
+- Parts in series could show slightly different currents at the same moment while a
+  capacitor charged. Every reading now belongs to exactly the moment shown, and agrees
+  with the formula in **Steps** to all the digits on screen.
+- An open circuit with an inductor, capacitors and a voltmeter in series could show
+  enormous voltages and currents instead of zero.
+- Two ammeters or closed switches side by side no longer upset very small currents
+  elsewhere in the circuit.
+- **Find a Value** finds the answers either side of a balance point (a balanced bridge, or
+  two batteries that nearly cancel) instead of saying there are none.
+- Dragging one of several selected parts moves all of them, as one undo step, instead of
+  the others jumping back when the mouse is released.
+- **Parallel copy** no longer fails after every wire has been deleted, or in an old file
+  that does not say where its parts go.
+- Opening a damaged file, or one that is not a circuit, shows a message instead of failing
+  silently. Files saved with a byte-order mark now open.
+- Values with an absurd exponent (`1e999999k`) are reported as unreadable, and **Tidy
+  Layout** explains when a circuit has too many parts.
+- **Steps** finds the resistance a capacitor sees by series and parallel when a dead end
+  (a voltmeter or open switch branch) hangs off the circuit, writes "+ 6 V" rather than
+  "− −6 V" in node equations, and appears for circuits that mix very fast and very slow parts.
+- A typed circuit may start with `v1 = 12 V:` in any case, with or without spaces.
+
 ## 0.5.0
 
 CircuitCanvas now solves circuit problems, not only simulates them: type a circuit, read

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -18,7 +19,7 @@ from circuitcanvas.domain.components import (
     source_voltage,
 )
 
-from .validation import conducting_networks
+from .validation import Networks, conducting_networks
 
 FloatArray = NDArray[np.float64]
 
@@ -32,6 +33,10 @@ class MNASystem:
     source_index: int
     component_aux_indices: dict[str, int]
     unknowns: tuple[str, ...]
+    #: How many independent modes the circuit has: one for each capacitor voltage and
+    #: inductor current that the rest of the circuit does not already fix. None when the
+    #: matrices did not come from a circuit.
+    modes: int | None = None
 
 
 def _stamp_pair(matrix: FloatArray, indices: dict[str, int], a: str, b: str, value: float) -> None:
@@ -76,7 +81,52 @@ def has_branch_current(component: Component) -> bool:
     return isinstance(component, Inductor) or (stamps(component) and is_source_like(component))
 
 
-def assemble(snapshot: CircuitSnapshot) -> MNASystem:
+def stored_vector(
+    snapshot: CircuitSnapshot, system: MNASystem, stored: Mapping[str, float]
+) -> FloatArray:
+    """``C x`` for given capacitor voltages and inductor currents: their charge and flux."""
+    vector = np.zeros(system.g.shape[0], dtype=float)
+    for component in snapshot.components:
+        amount = stored.get(component.id, 0.0)
+        if isinstance(component, Capacitor):
+            for node, sign in ((component.node_a, 1.0), (component.node_b, -1.0)):
+                if node in system.node_indices:
+                    vector[system.node_indices[node]] += sign * component.capacitance * amount
+        elif isinstance(component, Inductor) and component.id in system.component_aux_indices:
+            vector[system.component_aux_indices[component.id]] -= component.inductance * amount
+    return vector
+
+
+def _joins(parts: list[tuple[str, str]]) -> int:
+    """How many of the parts join two nodes that the ones before them had not joined."""
+    networks = Networks()
+    joins = 0
+    for node_a, node_b in parts:
+        if networks.find(node_a) != networks.find(node_b):
+            networks.union(node_a, node_b)
+            joins += 1
+    return joins
+
+
+def _count_modes(snapshot: CircuitSnapshot, parts: list[Component]) -> int:
+    sources = [snapshot.source.endpoints, *(p.endpoints for p in parts if is_source_like(p))]
+    capacitors = [part.endpoints for part in parts if isinstance(part, Capacitor)]
+    inductors = [part.endpoints for part in parts if isinstance(part, Inductor)]
+    others = [snapshot.source.endpoints]
+    others += [part.endpoints for part in parts if not isinstance(part, Inductor)]
+    # A capacitor that closes a loop of capacitors and batteries has its voltage set by
+    # the others; an inductor that is the only way on has its current set by the others.
+    free_capacitors = _joins(sources + capacitors) - _joins(sources)
+    forced_inductors = _joins(others + inductors) - _joins(others)
+    return free_capacitors + len(inductors) - forced_inductors
+
+
+def assemble(snapshot: CircuitSnapshot, *, isolated: bool = False) -> MNASystem:
+    """The equations of a circuit whose switches stay put.
+
+    ``isolated`` also takes in parts cut off from the main battery. Once a switch has
+    flipped, a charged capacitor there can still drive a current of its own.
+    """
     ground = snapshot.source.node_b
     # Only nodes that parts conduct to the battery carry an equation. A spare ring
     # of wire joined to nothing, or a branch reached only through a voltmeter or an
@@ -89,16 +139,23 @@ def assemble(snapshot: CircuitSnapshot) -> MNASystem:
     for component in snapshot.components:
         if stamps(component):
             used.update((component.node_a, component.node_b))
+    #: The point each network measures its voltages from.
+    references = {powered: ground}
+    if isolated:
+        for node in sorted(used):
+            references.setdefault(networks.find(node), node)
     node_names = sorted(
         node
         for node in snapshot.nodes
-        if node != ground and node in used and networks.find(node) == powered
+        if node in used
+        and networks.find(node) in references
+        and node != references[networks.find(node)]
     )
     node_indices = {node: index for index, node in enumerate(node_names)}
     parts = [
         component
         for component in snapshot.components
-        if stamps(component) and networks.find(component.node_a) == powered
+        if stamps(component) and networks.find(component.node_a) in references
     ]
     branch_parts = [component for component in parts if has_branch_current(component)]
     source_index = len(node_names)
@@ -161,4 +218,5 @@ def assemble(snapshot: CircuitSnapshot) -> MNASystem:
         source_index,
         component_aux_indices,
         unknowns,
+        _count_modes(snapshot, parts),
     )

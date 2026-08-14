@@ -2,6 +2,7 @@
 
 import math
 import random
+import re
 
 import numpy as np
 import pytest
@@ -16,6 +17,7 @@ from circuitcanvas.domain.components import (
     Switch,
     Voltmeter,
 )
+from circuitcanvas.formatting import parse_quantity
 from circuitcanvas.solver.steady import steady_state
 from circuitcanvas.solver.transient import simulate
 from circuitcanvas.solver.validation import validate
@@ -139,8 +141,6 @@ def test_a_ringing_circuit_gets_its_peak() -> None:
 
 
 def test_circuits_without_a_final_state_get_no_steps() -> None:
-    # Two capacitors in series: the split depends on how they charged.
-    assert solve_by_hand(_typed("12 V: 100 + 1uF + 2uF")) is None
     # An ideal inductor and capacitor ring for ever.
     assert solve_by_hand(_typed("12 V: 1mH + 1uF")) is None
 
@@ -187,3 +187,149 @@ def test_every_step_is_right_on_random_circuits() -> None:
                 assert final.parts[part.id].current == pytest.approx(branch.current[-1], abs=1e-6)
     assert solved > 100
     assert missing <= solved // 50
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "12 V: 100 + (10uF || (200 + voltmeter))",
+        "12 V: 100 + (10uF || (200 + switch open + 50))",
+        "12 V: 100 + (10uF || (voltmeter + 200 + voltmeter))",
+    ],
+)
+def test_dead_ends_do_not_hide_the_resistance_a_capacitor_sees(text: str) -> None:
+    solution = solve_by_hand(_typed(text))
+
+    assert solution is not None
+    assert solution.time_constant == pytest.approx(1e-3)
+    assert "R_eq = 100 Ω" in _text(solution)
+    assert "does not reduce" not in _text(solution)
+
+
+def test_node_equations_never_subtract_a_minus_sign() -> None:
+    solution = solve_by_hand(
+        _typed("1 V: 29 + (battery -7V || 15k) + 44 + battery 0.2V + 504 || 100")
+    )
+    steps = solve_by_hand(_typed("100 V: 12.5k + ((2k + battery 14V) || (1k + battery -6V))"))
+
+    for found in (solution, steps):
+        assert found is not None
+        assert "− −" not in _text(found)
+
+
+@pytest.mark.parametrize(
+    ("text", "title", "whole", "tau", "ends"),
+    [
+        # Series, with resistors in between: 10 and 22 μF make 6.875 μF.
+        (
+            "12 V: 1k + 10uF + 2k + 22uF",
+            "Combine C1 and C2 in series",
+            "C_a = 6.875 μF",
+            3000 * 6.875e-6,
+            {"C1": 8.25, "C2": 3.75},
+        ),
+        ("12 V: 100 + (10uF || 22uF)", "in parallel", "C_a = 10 μF + 22 μF = 32 μF", 3.2e-3, {}),
+        # Two in parallel, together in series with a third.
+        (
+            "12 V: 1k + 30uF + (10uF || 5uF)",
+            "Combine C1 and C_a in series",
+            "C_b = 10 μF",
+            1e-2,
+            {"C1": 4.0, "C2": 8.0, "C3": 8.0},
+        ),
+        ("12 V: 100 + 10mH + 30mH", "Combine L1 and L2 in series", "= 40 mH", 4e-4, {}),
+        ("12 V: 100 + (10mH || 30mH)", "in parallel", "L_a = 7.5 mH", 7.5e-5, {}),
+    ],
+)
+def test_storage_that_acts_as_one_is_combined(
+    text: str, title: str, whole: str, tau: float, ends: dict[str, float]
+) -> None:
+    snapshot = _typed(text)
+    solution = solve_by_hand(snapshot)
+
+    assert any(title in step.title for step in solution.steps)
+    assert whole in _text(solution)
+    assert solution.time_constant == pytest.approx(tau)
+    known = {part.id for part in snapshot.components} | {"V1"}
+    assert all(set(step.component_ids) <= known for step in solution.steps)
+    result = simulate(snapshot)
+    for name, volts in ends.items():
+        assert steady_state(snapshot).parts[name].voltage == pytest.approx(volts)
+        assert f"V_{name} = Q / {name} = {volts:g} V" in _text(solution) or name in ("C2", "C3")
+        assert result.branches[name].voltage[-1] == pytest.approx(volts, rel=1e-2)
+
+
+def test_capacitors_that_do_not_act_as_one_get_no_time_constant() -> None:
+    solution = solve_by_hand(_typed("12 V: 1k + (10uF || (2k + 10uF))"))
+
+    assert solution.time_constant is None
+    assert "Combine C1" not in _text(solution)
+
+
+def test_a_timed_switch_is_solved_part_by_part() -> None:
+    solution = solve_by_hand(_typed("12 V: switch opens 50ms + 1k + (10uF || 4.7k)"))
+
+    titles = [step.title for step in solution.steps]
+    assert "Part 1: until 50 ms, S1 closed" in titles
+    assert "Part 2: from 50 ms on, S1 open" in titles
+    text = _text(solution)
+    assert "v_C1(t) = 9.895 V · (1 − e^(−t/8.246 ms))" in text
+    assert "v_C1 = 9.872 V" in text
+    assert "v_C1(t′) = 9.872 V · e^(−t′/47 ms)" in text
+    assert _row(solution, "C1")[0] == "0 V"
+
+
+def test_what_a_flip_does_at_once_is_said() -> None:
+    cut = _text(solve_by_hand(_typed("12 V: switch opens 5ms + 10 + 10mH")))
+    assert "it stops at once" in cut
+    assert "cannot jump" not in cut
+
+    kept = _text(solve_by_hand(_typed("12 V: switch opens 1ms + 1k + 10uF")))
+    assert "v_C1 stays at 1.142 V" in kept
+
+    shorted = solve_by_hand(_typed("12 V: 100 + (200 || switch closes 2s)"))
+    assert "Leave out what is shorted: R2" in [step.title for step in shorted.steps]
+
+
+def test_timed_steps_agree_with_the_simulation_on_random_circuits() -> None:
+    random.seed(4)
+    solved = 0
+    for _ in range(150):
+        nodes = ["n_pos", "n_neg", "a", "b"]
+        circuit = Circuit.new(12.0)
+        for index in range(random.randint(2, 5)):
+            ends = random.sample(nodes, 2)
+            circuit.add_component(Resistor(f"R{index}", *ends, 10 ** random.uniform(1, 3)))
+        ends = random.sample(nodes, 2)
+        circuit.add_component(
+            Capacitor("C1", *ends, 1e-5) if random.random() < 0.6 else Inductor("L1", *ends, 0.1)
+        )
+        for index in range(random.randint(1, 2)):
+            moment = random.choice([1e-3, 4e-3])
+            circuit.add_component(
+                Switch(f"S{index}", *random.sample(nodes, 2), random.random() < 0.5, 0, moment)
+            )
+        circuit.settings = SimulationSettings(duration=0.01, samples=501)
+        snapshot = circuit.snapshot()
+        if validate(snapshot):
+            continue
+        solution = solve_by_hand(snapshot)
+        if solution is None:
+            continue
+        solved += 1
+        result = simulate(snapshot)
+        assert np.max(result.kcl_residual) < 1e-6
+        for step in solution.steps:
+            reached = re.fullmatch(r"What (\w+) has reached at (\d+) ms", step.title)
+            if reached is None:
+                continue
+            name = reached[1]
+            branch = result.branches[name]
+            moment = int(np.searchsorted(result.time, int(reached[2]) * 1e-3 * (1 + 1e-9))) - 1
+            simulated = (branch.voltage if name == "C1" else branch.current)[moment]
+            shown = step.lines[0].split(" = ")[1].replace("−", "-")
+            unit = "V" if name == "C1" else "A"
+            assert parse_quantity(shown, unit).value == pytest.approx(
+                simulated, rel=2e-3, abs=2e-5
+            ), (step, snapshot.components)
+    assert solved > 50

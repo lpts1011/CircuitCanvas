@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from circuitcanvas.domain.circuit import CircuitSnapshot
 from circuitcanvas.domain.components import (
@@ -17,7 +17,9 @@ from circuitcanvas.domain.components import (
     conducts,
     is_source_like,
 )
+from circuitcanvas.domain.phases import phases
 from circuitcanvas.domain.wiring import JunctionRef, TerminalRef
+from circuitcanvas.formatting import format_si
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,9 +28,22 @@ class Diagnostic:
     message: str
     component_ids: tuple[str, ...] = ()
     severity: str = "error"
+    #: The switch that brings the problem about, such as "S1 closes at 2 s"; empty when
+    #: the circuit has it from the start.
+    after: str = ""
 
 
 def validate(snapshot: CircuitSnapshot) -> tuple[Diagnostic, ...]:
+    """What stops the circuit from being solved: as it starts, or after a switch flips."""
+    for phase in phases(snapshot):
+        found = _validate_fixed(phase.snapshot)
+        if found:
+            after = f"{phase.cause} at {format_si(phase.start, 's')}" if phase.flipped else ""
+            return tuple(replace(diagnostic, after=after) for diagnostic in found)
+    return ()
+
+
+def _validate_fixed(snapshot: CircuitSnapshot) -> tuple[Diagnostic, ...]:
     if snapshot.wires:
         if snapshot.source.node_a == snapshot.source.node_b:
             return (

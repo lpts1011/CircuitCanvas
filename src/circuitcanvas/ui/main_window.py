@@ -33,8 +33,9 @@ from PySide6.QtWidgets import (
 )
 
 from circuitcanvas.domain.circuit import Circuit, CircuitSnapshot
-from circuitcanvas.domain.components import Capacitor, Inductor, Switch
+from circuitcanvas.domain.components import Capacitor, Inductor, Switch, flip_time
 from circuitcanvas.domain.layout import BATTERY_POSITION
+from circuitcanvas.domain.phases import phases
 from circuitcanvas.domain.serialization import CircuitFileError, load_circuit, save_circuit
 from circuitcanvas.examples import EXAMPLES, Example, load_example
 from circuitcanvas.formatting import format_si
@@ -43,6 +44,7 @@ from circuitcanvas.solver.results import BranchResult, SimulationResult
 from circuitcanvas.solver.validation import Diagnostic
 from circuitcanvas.solver.wire_flow import reconstruct_wire_flows
 from circuitcanvas.study.notation import (
+    NotationError,
     TypedCircuit,
     build_circuit,
     parse_circuit,
@@ -534,6 +536,7 @@ class MainWindow(QMainWindow):
         self.view.parallel_requested.connect(self._duplicate_parallel)
         self.inspector.value_changed.connect(self._update_value)
         self.inspector.value_adjusted.connect(self._adjust_value)
+        self.inspector.flip_time_changed.connect(self._set_switch_time)
         self.inspector.delete_requested.connect(self._delete_component)
         self.inspector.rotate_requested.connect(self.scene.rotate_component)
         self.inspector.reverse_requested.connect(self.scene.reverse_component)
@@ -593,7 +596,12 @@ class MainWindow(QMainWindow):
                 "Only circuits made of series and parallel parts can be tidied.", 6000
             )
             return
-        self.build_typed(parse_circuit(text))
+        try:
+            typed = parse_circuit(text)
+        except NotationError as problem:  # More parts than a typed circuit may have, say.
+            self.statusBar().showMessage(f"Cannot tidy this circuit. {problem}", 6000)
+            return
+        self.build_typed(typed)
 
     def find_value(self) -> None:
         if self.current_result is None or not self.circuit.components:
@@ -601,7 +609,13 @@ class MainWindow(QMainWindow):
             return
         if self._goal_dialog is not None:
             self._goal_dialog.close()
-        dialog = GoalDialog(self.circuit.snapshot(), self.scene.selected_component_id(), self)
+        stages = phases(self.circuit.snapshot())
+        note = (
+            f"This is about the circuit as it starts, before {stages[1].cause.split()[0]} flips."
+            if len(stages) > 1
+            else ""
+        )
+        dialog = GoalDialog(stages[0].snapshot, self.scene.selected_component_id(), self, note)
         dialog.value_chosen.connect(self._use_found_value)
         self._goal_dialog = dialog
         # Blocks edits to the circuit it is about, but returns at once.
@@ -624,9 +638,10 @@ class MainWindow(QMainWindow):
         self.analysis.set_solution(solve_by_hand(snapshot), dynamic=self._changes_with_time())
 
     def _changes_with_time(self) -> bool:
-        """Only capacitors and inductors make anything vary after the battery is connected."""
+        """Only capacitors, inductors and switches that flip make anything vary."""
         return any(
-            isinstance(part, Capacitor | Inductor) for part in self.circuit.components.values()
+            isinstance(part, Capacitor | Inductor) or flip_time(part) is not None
+            for part in self.circuit.components.values()
         )
 
     def copy_solution(self) -> None:
@@ -736,6 +751,11 @@ class MainWindow(QMainWindow):
         self.scene.rebuild()
         self._circuit_changed(self.circuit.revision)
 
+    def _set_switch_time(self, component_id: str, flips_at: float | None) -> None:
+        self.scene.command_stack.set_switch_time(component_id, flips_at)
+        self.scene.rebuild()
+        self._circuit_changed(self.circuit.revision)
+
     def _adjust_value(self, component_id: str, value: float, session: int) -> None:
         """Apply a slider move; one continuous drag becomes one undo step."""
         self.scene.command_stack.update_value(
@@ -754,7 +774,7 @@ class MainWindow(QMainWindow):
         self.scene.delete_selected()
 
     def _duplicate_parallel(self, component_id: str) -> None:
-        if self.circuit.wires:
+        if self.scene.uses_free_wiring():
             self.scene.duplicate_parallel(component_id)
             self.view.show_all_if_hidden()
             return
@@ -821,6 +841,17 @@ class MainWindow(QMainWindow):
             if self._changes_with_time()
             else "<b>Steps</b>, below the circuit, shows how to work it out by hand."
         )
+        stages = phases(self._result_snapshot)
+        self.analysis.set_flips(
+            [(stage.start, stage.cause) for stage in stages[1:] if stage.start < result.time[-1]]
+        )
+        later = [
+            f"{stage.cause} at {format_si(stage.start, 's')}"
+            + ("" if stage.start < result.time[-1] else ", after the end of the time span")
+            for stage in stages[1:]
+        ]
+        if later:
+            solved += f"<br><br>{'; '.join(later)}. Move the slider to compare before and after."
         note = describe_zero_readings(self.circuit.snapshot())
         if note:
             # Solved, but a zero reading with no explanation looks like a bug.
