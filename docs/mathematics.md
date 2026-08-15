@@ -83,6 +83,20 @@ Switching the battery on is a jump, and the trapezoidal rule never damps one: a 
 
 Because \(x_k\) and \(\dot{x}_k\) belong to one moment, \(i_C=C\dot{v}_C\) and \(v_L=L\dot{i}_L\) do too. KCL, KVL, element-law, and animated wire-flow residuals all use the values shown on screen, and parts in series show the same current at every sample.
 
+## Switches that flip during the run
+
+A flip divides the run into phases, each with fixed matrices of its own. What passes from one phase to the next is exactly what cannot jump: the charge \(Cv\) on every capacitor and the flux \(Li\) in every inductor. They enter the first step of the new phase as the vector \(Cx\),
+
+\[
+\left(G+\frac{C}{h}\right)x=b+\frac{(Cx)_{\text{stored}}}{h},
+\]
+
+and the damped steps described above follow, since node voltages and resistor currents may jump. A flip rarely falls on a sample, so the old phase is followed to the exact moment and the new one starts there. A sample at that very moment shows the circuit before the flip. Every phase is validated by itself: a flip that shorts a battery is reported with its time.
+
+A flip can cut a charged capacitor and its resistor off from the battery altogether. They still carry a current, so such a part gets a reference point of its own; its voltages against the main circuit are then settled as for any unpowered branch.
+
+An inductor whose current is left without any path stops at once, with a voltage spike that is infinite in the ideal model and is not drawn. A real switch would spark.
+
 ## Automatic time span
 
 With **Auto** enabled, the span is chosen from the circuit's natural frequencies, the
@@ -103,6 +117,9 @@ less than 1 % of the step response remains, rounded up to 1, 2, 2.5, or 5 × 10�
 Lossless oscillations (purely imaginary λ) never settle, so the span then covers five periods
 \(2\pi / |\operatorname{Im}\lambda|\). A purely resistive circuit has no finite λ and keeps the
 configured span.
+
+With a switch that flips, the span is the time of the last flip plus this estimate for the
+circuit it leaves (and at least half as long again as the flip itself).
 
 A lightly damped circuit can ring for far longer than the 1000 samples of a run can
 resolve. Then the span is shortened to at most \(T_{\min} \cdot 999 / 25\), where
@@ -150,11 +167,17 @@ The arrow direction follows the sign of `f`; speed increases logarithmically wit
 
 ## Final values and worked steps
 
-Long after the battery is connected \(\dot{x}=0\), so the final state solves \(Gx=b\) alone: every capacitor is a gap and every inductor a wire. It exists only if every natural frequency has a negative real part (an ideal LC loop rings for ever) and \(G\) fixes every node voltage (it does not for capacitors in series, whose split depends on how they charged). Otherwise no steps are shown.
+Long after the battery is connected \(\dot{x}=0\), so the final state solves \(Gx=b\) alone: every capacitor is a gap and every inductor a wire. It does not exist if anything rings for ever (an ideal LC loop) or grows for ever (a battery across an inductor); then no steps are shown.
+
+Where some charge or flux has nowhere to go, \(G\) alone does not fix the end state: capacitors in series keep what they gathered while charging, and a capacitor cut off keeps its voltage. Those are modes with \(\lambda=0\). One backward-Euler step of length \(h\) much longer than every time constant, started from the stored charge, lands on the end state with an error proportional to \(1/h\); two lengths remove that error as well.
 
 The worked solution never uses that matrix. It combines resistances in series and parallel; if one loop remains, \(I=\sum E/\sum R\), otherwise it writes the current law at each remaining node, treating nodes joined by a battery as one unknown plus an offset. The answer is then shared back out to each part. The steps are shown only if every resistor's current agrees with the matrix solution.
 
+Capacitors that start empty act as one when they join the same two points (\(C=\sum C_i\)) or are in series (\(1/C=\sum 1/C_i\)); inductors the other way round. In series means that the same current must go through both, whatever lies between: with either one removed, the other is on no loop. Afterwards the charge \(Q=CV\) gives each capacitor its voltage \(Q/C_i\).
+
 For one capacitor or inductor, \(R_{eq}\) is the resistance between its terminals with each battery replaced by a wire, and \(\tau=R_{eq}C\) or \(L/R_{eq}\). For a series RLC loop \(\alpha=R/2L\) and \(\omega_0=1/\sqrt{LC}\); when \(\alpha<\omega_0\) the first peak is \(V(1+e^{-\alpha\pi/\omega_d})\) at \(t=\pi/\omega_d\).
+
+When a switch flips, each phase is solved in turn from the stored value \(x_0\) towards the phase's own final value: \(x(t')=x_\infty+(x_0-x_\infty)e^{-t'/\tau}\). Its value at the end of the phase starts the next one. Each \(\tau\) must match a natural frequency of the matrix equations, or no steps are shown.
 
 ## Analytical verification
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 
-from .components import Component, VoltageSource
+from .components import Component, VoltageSource, flip_time
 from .wiring import EndpointRef, Junction, JunctionRef, TerminalRef, Wire
 
 
@@ -44,7 +44,7 @@ class CircuitSnapshot:
 
         def parts(snapshot: CircuitSnapshot) -> tuple[object, ...]:
             return tuple(
-                (part.id, part.kind, part.node_a, part.node_b, part.value)
+                (part.id, part.kind, part.node_a, part.node_b, part.value, flip_time(part))
                 for part in snapshot.components
             )
 

@@ -30,7 +30,8 @@ class CircuitBar(QWidget):
             "The circuit as text. Change it, or type a new one, and press Enter.\n\n"
             "  +   in series          ||   in parallel          ( )   group\n\n"
             "Parts: 100, 4.7k (resistors), 10uF, 22mH, lamp 12, battery 6V,\n"
-            "switch open, ammeter, voltmeter. Name them if you like: R1 = 100."
+            "switch open, switch opens 50ms, ammeter, voltmeter.\n"
+            "Name them if you like: R1 = 100."
         )
         label.setBuddy(self.edit)
         row.addWidget(self.edit, 1)

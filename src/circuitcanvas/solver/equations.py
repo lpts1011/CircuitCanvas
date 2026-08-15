@@ -21,6 +21,7 @@ from circuitcanvas.domain.components import (
     Voltmeter,
     conducts,
 )
+from circuitcanvas.domain.phases import phase_at
 from circuitcanvas.formatting import format_si
 
 from .mna import assemble
@@ -304,8 +305,8 @@ def _differential_text(snapshot: CircuitSnapshot) -> str:
     return "\n".join(lines)
 
 
-def _descriptor_text(snapshot: CircuitSnapshot) -> str:
-    system = assemble(snapshot)
+def _descriptor_text(snapshot: CircuitSnapshot, isolated: bool) -> str:
+    system = assemble(snapshot, isolated=isolated)
     return "\n".join(
         (
             "Differential-algebraic MNA system",
@@ -319,19 +320,23 @@ def _descriptor_text(snapshot: CircuitSnapshot) -> str:
 
 
 @lru_cache(maxsize=1)
-def _system_text(snapshot: CircuitSnapshot) -> tuple[str, str]:
-    """The component equations and MNA matrices stay fixed during playback."""
-    return _differential_text(snapshot), _descriptor_text(snapshot)
+def _system_text(snapshot: CircuitSnapshot, isolated: bool) -> tuple[str, str]:
+    """The component equations and MNA matrices stay fixed until a switch flips."""
+    return _differential_text(snapshot), _descriptor_text(snapshot, isolated)
 
 
 def build_equation_report(
     snapshot: CircuitSnapshot, result: SimulationResult, time_index: int
 ) -> EquationReport:
     index = time_index % len(result.time)
+    # The laws of the circuit as it is at this moment, its switches open or closed.
+    moment = float(result.time[index])
+    snapshot = phase_at(snapshot, moment)
+    flipped = any(moment > flip * (1.0 + 1e-9) for flip in result.flips)
     edges = _edges(snapshot, result, index)
     return EquationReport(
         _kcl_lines(snapshot, edges),
         _kvl_lines(edges),
         _law_lines(snapshot, result, index),
-        *_system_text(snapshot),
+        *_system_text(snapshot, flipped),
     )

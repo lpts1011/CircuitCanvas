@@ -16,7 +16,7 @@ def test_bundled_example_loads_and_simulates(example: Example) -> None:
     result = simulate(circuit.snapshot())
 
     assert len(result.time) == circuit.settings.samples
-    assert np.isfinite(result.state).all()
+    assert np.isfinite(result.source_current).all()
 
 
 def test_every_shipped_example_file_is_listed_in_the_menu() -> None:

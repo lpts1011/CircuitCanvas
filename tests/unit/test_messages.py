@@ -44,3 +44,12 @@ def test_bypassed_components_are_named_with_a_way_to_fix_it() -> None:
     # Dragging a wired component does not re-splice it, so that is not offered.
     assert "drag" not in describe_bypassed(("C1",))
     assert describe_bypassed(("R1", "C2")).startswith("R1 and C2 are bypassed")
+
+
+def test_a_problem_that_a_flip_causes_says_so() -> None:
+    problem = describe(
+        Diagnostic("source-loop", "…", ("V1", "S1"), after="S1 closes at 2 s"), has_components=True
+    )
+
+    assert problem.text.startswith("Once S1 closes at 2 s: ")
+    assert "Put a part in series" in problem.text

@@ -13,6 +13,7 @@ from circuitcanvas.domain.components import (
     Battery,
     Component,
     ComponentKind,
+    Switch,
     VoltageSource,
     make_component,
     replace_value,
@@ -455,6 +456,17 @@ class CircuitCommandStack:
     ) -> None:
         self._execute(lambda: update_component_value(self.circuit, component_id, value), merge_key)
 
+    def set_switch_time(self, component_id: str, flips_at: float | None) -> None:
+        """Make a switch flip at a moment of the run, or (None) stay as it is set."""
+
+        def operation() -> None:
+            component = self.circuit.components[component_id]
+            if not isinstance(component, Switch):
+                raise ValueError(f"{component_id} is not a switch")
+            self.circuit.replace_component(replace(component, flips_at=flips_at))
+
+        self._execute(operation)
+
     def set_simulation_settings(self, settings: SimulationSettings) -> None:
         def operation() -> None:
             self.circuit.settings = settings
@@ -660,6 +672,8 @@ class CircuitCommandStack:
         rotation: int,
         route_a: tuple[Point, ...] = (),
         route_b: tuple[Point, ...] = (),
+        *,
+        flips_at: float | None = None,
     ) -> str:
         """Create a component and connect both terminals across a target branch."""
         component_kind = _kind(kind)
@@ -668,15 +682,16 @@ class CircuitCommandStack:
             if target_component_id not in self.circuit.components:
                 raise KeyError(target_component_id)
             component_id = self.circuit.next_id(KIND_PREFIX[component_kind])
-            self.circuit.add_component(
-                make_component(
-                    component_kind,
-                    component_id,
-                    f"loose_{component_id}_a",
-                    f"loose_{component_id}_b",
-                    value,
-                )
+            component = make_component(
+                component_kind,
+                component_id,
+                f"loose_{component_id}_a",
+                f"loose_{component_id}_b",
+                value,
             )
+            if isinstance(component, Switch):
+                component = replace(component, flips_at=flips_at)
+            self.circuit.add_component(component)
             self.circuit.positions[component_id] = position
             self.circuit.rotations[component_id] = rotation % 360
             connections = (

@@ -246,13 +246,28 @@ class Voltmeter:
 
 @dataclass(frozen=True, slots=True)
 class Switch:
-    """An ideal switch, set open or closed before the run: a wire, or a gap."""
+    """An ideal switch: a wire when closed, a gap when open.
+
+    ``closed`` is how it is when the battery is connected. With ``flips_at`` it
+    changes over once, that many seconds later.
+    """
 
     id: str
     node_a: str
     node_b: str
     closed: bool = True
     rotation: int = 0
+    flips_at: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.flips_at is not None:
+            _positive_finite(self.flips_at, "The time a switch flips")
+
+    def closed_at(self, moment: float) -> bool:
+        """Whether it is closed at ``moment``; exactly when it flips, it has not yet."""
+        if self.flips_at is None or moment <= self.flips_at * (1.0 + 1e-9):
+            return self.closed
+        return not self.closed
 
     @property
     def kind(self) -> ComponentKind:
@@ -294,6 +309,11 @@ def conducts(component: Component) -> bool:
 def source_voltage(component: Component) -> float:
     """The voltage a source-like part holds across its terminals (a: + end)."""
     return component.voltage if isinstance(component, Battery) else 0.0
+
+
+def flip_time(component: Component) -> float | None:
+    """When a switch flips, or None for one that stays put and for every other part."""
+    return component.flips_at if isinstance(component, Switch) else None
 
 
 def make_component(

@@ -7,14 +7,17 @@ import math
 import os
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from .circuit import Circuit, SimulationSettings
-from .components import ComponentKind, VoltageSource, make_component
+from .components import ComponentKind, Switch, VoltageSource, flip_time, make_component
 from .wiring import EndpointRef, Junction, JunctionRef, Point, TerminalRef, Wire
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+#: Files without a switch that flips by itself are written as version 3, for 0.5.
+_UNTIMED_SCHEMA_VERSION = 3
 #: Files with only resistors, capacitors and inductors are still written as
 #: version 2, so CircuitCanvas 0.4 can open them.
 _BASIC_SCHEMA_VERSION = 2
@@ -55,8 +58,10 @@ def _point(value: Any) -> Point:
 
 def circuit_to_dict(circuit: Circuit) -> dict[str, Any]:
     basic = all(component.kind in _BASIC_KINDS for component in circuit.components.values())
+    timed = any(flip_time(component) is not None for component in circuit.components.values())
+    version = SCHEMA_VERSION if timed else _UNTIMED_SCHEMA_VERSION
     return {
-        "schema_version": _BASIC_SCHEMA_VERSION if basic else SCHEMA_VERSION,
+        "schema_version": _BASIC_SCHEMA_VERSION if basic else version,
         "source": {
             "id": circuit.source.id,
             "node_a": circuit.source.node_a,
@@ -71,6 +76,7 @@ def circuit_to_dict(circuit: Circuit) -> dict[str, Any]:
                 "node_b": component.node_b,
                 "value": component.value,
                 "rotation": component.rotation,
+                **({} if flip_time(component) is None else {"flips_at": flip_time(component)}),
             }
             for component in circuit.components.values()
         ],
@@ -107,7 +113,7 @@ def circuit_from_dict(payload: Mapping[str, Any]) -> Circuit:
             "This circuit was saved by a newer version of CircuitCanvas. "
             "Update CircuitCanvas to open it."
         )
-    if version not in {1, _BASIC_SCHEMA_VERSION, SCHEMA_VERSION}:
+    if version not in {1, _BASIC_SCHEMA_VERSION, _UNTIMED_SCHEMA_VERSION, SCHEMA_VERSION}:
         raise CircuitFileError(
             f"Circuit file uses schema version {version}; "
             f"this app supports versions 1 to {SCHEMA_VERSION}."
@@ -141,6 +147,8 @@ def circuit_from_dict(payload: Mapping[str, Any]) -> Circuit:
                 str(data["node_b"]),
                 float(data["value"]),
             )
+            if isinstance(component, Switch) and data.get("flips_at") is not None:
+                component = replace(component, flips_at=float(data["flips_at"]))
             circuit.add_component(component)
             # Prefixes can be longer than a letter ("LP1", "VM2").
             named = re.fullmatch(r"([A-Za-z]+)(\d+)", component.id)

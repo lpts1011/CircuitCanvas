@@ -25,36 +25,37 @@ class BranchResult:
 @dataclass(frozen=True, slots=True)
 class SimulationResult:
     time: FloatArray
-    state: FloatArray
     node_voltages: Mapping[str, FloatArray]
     branches: Mapping[str, BranchResult]
     source_current: FloatArray
     source_power: FloatArray
     kcl_residual: FloatArray
     metrics: Mapping[str, float]
+    #: The moments within the run at which a switch flips.
+    flips: tuple[float, ...] = ()
 
     @classmethod
     def create(
         cls,
         *,
         time: FloatArray,
-        state: FloatArray,
         node_voltages: dict[str, FloatArray],
         branches: dict[str, BranchResult],
         source_current: FloatArray,
         source_power: FloatArray,
         kcl_residual: FloatArray,
         metrics: dict[str, float],
+        flips: tuple[float, ...] = (),
     ) -> SimulationResult:
-        for array in [time, state, source_current, source_power, kcl_residual]:
+        for array in [time, source_current, source_power, kcl_residual]:
             array.setflags(write=False)
         return cls(
             time,
-            state,
             MappingProxyType(node_voltages),
             MappingProxyType(branches),
             source_current,
             source_power,
             kcl_residual,
             MappingProxyType(metrics),
+            flips,
         )

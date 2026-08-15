@@ -42,7 +42,7 @@ QUICK_START_HTML = (
 <p>Parts you can type: <code>100</code> or <code>4.7k</code> (resistors),
 <code>10uF</code>, <code>22mH</code>, <code>lamp 12</code>, <code>battery 6V</code>
 (<code>battery -6V</code> works against the main one), <code>switch open</code>,
-<code>ammeter</code>, <code>voltmeter</code>. Name them if you like:
+<code>switch opens 50ms</code>, <code>ammeter</code>, <code>voltmeter</code>. Name them if you like:
 <code>R1 = 100</code>. The box always shows the drawn circuit as text, as long as it is
 made of series and parallel parts.</p>
 
@@ -92,9 +92,14 @@ made of series and parallel parts.</p>
   a message saying what happens and why. Like real meters, a voltmeter across a part
   that no current reaches reads 0 V.</li>
   <li>Double-click a <b>switch</b> to open or close it. Closed it is a wire, open it is a
-  gap; the circuit is worked out again from the moment the battery is connected, so
-  a capacitor does not keep its charge from before. Two closed switches side by side
-  share the current equally.</li>
+  gap; the circuit is worked out again from the moment the battery is connected. Two
+  closed switches side by side share the current equally.</li>
+  <li>To <b>flip a switch part-way through</b>, select it and type a time in
+  <i>Details</i>, or type <code>switch opens 50ms</code> or <code>switch closes 2 s</code>
+  in the circuit box. Capacitors keep their voltage and inductors their current as it
+  flips, so you can charge a capacitor and then watch it discharge. The graphs mark the
+  moment, and <b>Steps</b> solves each part in turn. Try the example <i>Charging, then
+  discharging, a capacitor</i>.</li>
 </ul>
 
 <h3>Understanding what you see</h3>
