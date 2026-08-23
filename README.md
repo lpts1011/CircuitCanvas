@@ -172,8 +172,8 @@ On macOS this creates `dist/CircuitCanvas.app`; on Windows, `dist/CircuitCanvas/
 2. Push a tag with that version:
 
    ```bash
-   git tag v0.5.0
-   git push origin v0.5.0
+   git tag v0.6.0
+   git push origin v0.6.0
    ```
 
 3. The [Release workflow](.github/workflows/release.yml) runs the checks, builds the macOS and Windows apps (and checks that each one starts), builds the Python wheel, and opens a **draft** GitHub Release with notes taken from the changelog. Review it and click **Publish**.

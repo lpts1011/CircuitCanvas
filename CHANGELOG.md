@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+Charge a capacitor, then watch it discharge: a switch can now flip part-way through a run,
+with the working for each part. This version also corrects readings that were wrong in some
+circuits with capacitors, so updating is recommended.
 
 ### Added
 
@@ -9,17 +13,18 @@
   voltage and inductors their current as it flips, so a capacitor can charge and then
   discharge. The graphs mark the moment, the switch on the canvas moves, Kirchhoff's laws
   follow it, and **Steps** solves each part with its own time constant and formula. Files
-  with such a switch need this version; other files still open in older ones.
+  with such a switch need version 0.6 or newer; other files still open in 0.5.
 - A new example, *Charging, then discharging, a capacitor*.
 - **Steps** combines capacitors, and inductors, in series and in parallel, and shares the
   answer out again. **Find a Value** works for them too.
 - More ways to type a circuit: `4R7`, `100R`, `1,000`, `12 volts: 100` and
   `12V 100 + 200`. A value such as `0.1u` asks for its unit.
 
-### Fixed
+### Changed
 
-- **Steps** says that a part is shorted instead of calling it a dead end.
-- A message above the circuit no longer covers the part it is about.
+- A flat app icon on plain dark blue.
+
+### Fixed
 
 - A capacitor connected straight across a battery (such as `12 V: 100 || 10uF`) made the
   battery's current swing between large positive and negative values at every sample. It
@@ -45,6 +50,8 @@
   (a voltmeter or open switch branch) hangs off the circuit, writes "+ 6 V" rather than
   "− −6 V" in node equations, and appears for circuits that mix very fast and very slow parts.
 - A typed circuit may start with `v1 = 12 V:` in any case, with or without spaces.
+- **Steps** says that a part is shorted instead of calling it a dead end.
+- A message above the circuit no longer covers the part it is about.
 
 ## 0.5.0
 
