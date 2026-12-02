@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
+
+Fixes for crashes and wrong results that ordinary exploration could reach. This is the first
+download since 0.4.0, so it also brings the tidier building from 0.4.1: added parts never
+land on top of each other, parallel copies stack neatly, and deleting a part keeps the
+circuit complete.
 
 ### Fixed
 
