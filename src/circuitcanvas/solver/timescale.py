@@ -13,6 +13,12 @@ from .mna import MNASystem
 SETTLING_TIME_CONSTANTS = 5.0
 #: Periods shown for a lossless oscillation, which never settles.
 UNDAMPED_PERIODS = 5.0
+#: Fewest samples per period of the fastest oscillation, so ringing stays visible
+#: instead of being undersampled into a flat line.
+MIN_POINTS_PER_PERIOD = 25
+#: Relative size below which a decay rate counts as numerical noise around zero.
+#: Small enough that a slow mode beside a much faster one is still seen.
+_NOISE = 1e-12
 MIN_SPAN_S = 1e-9
 MAX_SPAN_S = 1e5
 
@@ -44,11 +50,16 @@ def nice_ceil(value: float) -> float:
     return 10.0 * base
 
 
-def estimate_time_span(system: MNASystem) -> float | None:
+def estimate_time_span(system: MNASystem, samples: int = 1000) -> float | None:
     """Return a span covering the slowest dynamics, or None for a circuit without any.
 
     A purely resistive circuit reaches its final state instantly, so it has no
     natural time scale and the caller keeps its configured span.
+
+    A lightly damped circuit can ring for far longer than ``samples`` points can
+    resolve. Then the span is shortened so each period of the fastest oscillation
+    still gets about ``MIN_POINTS_PER_PERIOD`` samples: the ringing is shown, and
+    the user can lengthen the span to watch the slow decay.
     """
     frequencies = natural_frequencies(system)
     if frequencies.size == 0:
@@ -56,7 +67,7 @@ def estimate_time_span(system: MNASystem) -> float | None:
     magnitudes = np.abs(frequencies)
     reference = max(1.0, float(np.max(magnitudes)))
     decay = -frequencies.real
-    decaying = decay > 1e-9 * reference
+    decaying = decay > _NOISE * reference
     oscillating = np.abs(frequencies.imag) > 1e-9 * reference
 
     span = 0.0
@@ -68,4 +79,8 @@ def estimate_time_span(system: MNASystem) -> float | None:
         span = max(span, UNDAMPED_PERIODS * period)
     if span <= 0.0 or not math.isfinite(span):
         return None
+    if np.any(oscillating):
+        fastest_period = 2.0 * math.pi / float(np.max(np.abs(frequencies.imag[oscillating])))
+        resolvable = fastest_period * max(samples - 1, 1) / MIN_POINTS_PER_PERIOD
+        span = min(span, max(resolvable, UNDAMPED_PERIODS * fastest_period))
     return nice_ceil(min(MAX_SPAN_S, max(MIN_SPAN_S, span)))

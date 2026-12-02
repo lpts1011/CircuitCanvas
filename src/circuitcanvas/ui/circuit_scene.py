@@ -48,6 +48,7 @@ from circuitcanvas.solver.results import SimulationResult
 from .component_items import BatteryItem, ComponentItem, DropTargetItem, GuideItem
 from .icons import icon
 from .routing import (
+    keep_inside_polyline,
     normalized_octilinear_polyline,
     octilinear_route,
     project_to_octilinear,
@@ -313,7 +314,7 @@ class CircuitScene(QGraphicsScene):
             return  # A click, not a move: nothing changed.
         if self.is_unwired(component_id):
             target = self.nearest_wire(QPointF(x, y), self.SNAP_DISTANCE)
-            if target is not None:
+            if target is not None and self._can_split(target[0]):
                 self.splice_into_wire(component_id, target[0], target[1])
                 return
         self.command_stack.move_component(component_id, (x, y))
@@ -409,15 +410,25 @@ class CircuitScene(QGraphicsScene):
 
     #: A component dropped this close to a wire (in scene units at 100 % zoom) joins it.
     SNAP_DISTANCE = 28.0
+    #: A component never joins a wire closer than this to the wire's end.
+    END_CLEARANCE = 24.0
 
     def place_component(
         self, kind: ComponentKind | str, position: QPointF, tolerance: float | None = None
     ) -> str:
         """Drop a new component: into the nearest wire if close enough, else loose."""
         target = self.nearest_wire(position, self.SNAP_DISTANCE if tolerance is None else tolerance)
-        if target is not None:
+        if target is not None and self._can_split(target[0]):
             return self.insert_component_on_wire(kind, target[0], target[1])
         return self.insert_component_at(kind, position)
+
+    def _can_split(self, wire_id: str) -> bool:
+        """Whether a wire is long enough to have a component put into it."""
+        polyline = self._stored_wire_polyline(wire_id)
+        return (
+            len(polyline) >= 2
+            and sum(math.dist(a, b) for a, b in zip(polyline, polyline[1:], strict=False)) > 1.0
+        )
 
     def nearest_wire(self, position: QPointF, tolerance: float) -> tuple[str, QPointF] | None:
         """The closest wire within ``tolerance`` and the closest point on it."""
@@ -465,7 +476,10 @@ class CircuitScene(QGraphicsScene):
         polyline = self._stored_wire_polyline(wire_id)
         if len(polyline) < 2:
             raise ValueError("Cannot insert a component on a zero-length wire")
-        before, after = split_polyline(polyline, (position.x(), position.y()))
+        # Dropped on (or right next to) the wire's end: join just inside it, so both
+        # halves of the split wire keep some length.
+        point = keep_inside_polyline(polyline, (position.x(), position.y()), self.END_CLEARANCE)
+        before, after = split_polyline(polyline, point)
         start = before[-2]
         end = after[1]
         dx, dy = end[0] - start[0], end[1] - start[1]

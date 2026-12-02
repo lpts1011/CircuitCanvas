@@ -80,9 +80,9 @@ def describe_bypassed(component_ids: tuple[str, ...]) -> str:
         name = component_ids[0]
         return (
             f"{name} is bypassed: a wire joins both of its ends, so no current flows "
-            f"through it. Delete that wire, or drag {name} onto it."
+            f"through it. Delete that wire to put {name} back in the circuit."
         )
     return (
         f"{_names(component_ids)} are bypassed: a wire joins both ends of each, so no "
-        "current flows through them. Delete those wires, or drag the components onto them."
+        "current flows through them. Delete those wires to put them back in the circuit."
     )

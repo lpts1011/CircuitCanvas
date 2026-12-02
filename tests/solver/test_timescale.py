@@ -89,3 +89,41 @@ def test_resistive_auto_circuit_keeps_configured_span() -> None:
     circuit = _series((ComponentKind.RESISTOR, 100.0))
 
     assert simulate(circuit.snapshot()).time[-1] == pytest.approx(circuit.settings.duration)
+
+
+def test_lightly_damped_rlc_span_resolves_the_ringing() -> None:
+    # Q ≈ 30 000: the envelope lasts ~100 s but each period is only ~2 ms.
+    circuit = _series(
+        (ComponentKind.RESISTOR, 0.01),
+        (ComponentKind.INDUCTOR, 0.1),
+        (ComponentKind.CAPACITOR, 1e-6),
+    )
+    period = 2 * math.pi * math.sqrt(0.1 * 1e-6)
+
+    span = _span(circuit)
+
+    assert span is not None
+    assert span / period <= 1000 / 10  # At least 10 samples per period.
+    assert span >= 5 * period
+    voltage = simulate(circuit.snapshot()).branches["C1"].voltage
+    late = voltage[len(voltage) // 2 :]
+    assert late.max() - late.min() > 8.0  # Still swinging ~0-10 V around 5 V.
+
+
+def test_slow_mode_beside_a_much_faster_one_still_sets_the_span() -> None:
+    import numpy as np
+
+    from circuitcanvas.solver.mna import MNASystem
+
+    # Two independent first-order modes: tau = 1000 s and tau = 1 us.
+    system = MNASystem(
+        np.eye(2),
+        np.diag([1000.0, 1e-6]),
+        np.zeros(2),
+        {},
+        0,
+        {},
+        ("x", "y"),
+    )
+
+    assert estimate_time_span(system) == pytest.approx(5000.0)
