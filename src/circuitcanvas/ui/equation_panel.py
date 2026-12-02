@@ -165,6 +165,9 @@ class EquationPanel(QWidget):
         equation_id = current.data(0, Qt.ItemDataRole.UserRole)
         line = self._lines.get(str(equation_id))
         if line is None:
+            # A category heading: no equation is chosen, so nothing stays outlined.
+            self.detail.clear()
+            self.equation_selected.emit(None)
             return
         self.detail.setPlainText("\n".join((line.symbolic, line.substituted, line.result)))
         self.equation_selected.emit(line)

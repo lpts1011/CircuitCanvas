@@ -86,6 +86,51 @@ def project_to_polyline(point: Point, polyline: tuple[Point, ...]) -> Point:
     )
 
 
+def keep_inside_polyline(polyline: tuple[Point, ...], point: Point, margin: float) -> Point:
+    """The point on the polyline nearest ``point``, but at least ``margin`` from either end.
+
+    Splitting a wire exactly at one of its ends would leave an empty half, so a
+    component dropped on a wire's end joins it just inside the end instead. On a
+    wire shorter than two margins the middle of the wire is used.
+    """
+    if len(polyline) < 2:
+        raise ValueError("Polyline must contain at least two points")
+    lengths = [math.dist(start, end) for start, end in zip(polyline, polyline[1:], strict=False)]
+    total = sum(lengths)
+    if total <= TOLERANCE:
+        raise ValueError("Cannot place a point on a zero-length polyline")
+    projected = project_to_polyline(point, polyline)
+    # Arc length from the start to the projection.
+    best_distance = math.inf
+    along = 0.0
+    walked = 0.0
+    for (start, end), length in zip(
+        zip(polyline, polyline[1:], strict=False), lengths, strict=True
+    ):
+        candidate = _project_to_segment(projected, start, end)
+        gap = math.dist(candidate, projected)
+        if gap < best_distance:
+            best_distance = gap
+            along = walked + math.dist(start, candidate)
+        walked += length
+    margin = min(margin, total / 2.0)
+    target = min(max(along, margin), total - margin)
+    if abs(target - along) <= TOLERANCE:
+        return projected
+    walked = 0.0
+    for (start, end), length in zip(
+        zip(polyline, polyline[1:], strict=False), lengths, strict=True
+    ):
+        if walked + length >= target - TOLERANCE and length > TOLERANCE:
+            fraction = min(1.0, max(0.0, (target - walked) / length))
+            return (
+                start[0] + (end[0] - start[0]) * fraction,
+                start[1] + (end[1] - start[1]) * fraction,
+            )
+        walked += length
+    return polyline[-1]
+
+
 def split_polyline(
     polyline: tuple[Point, ...], point: Point
 ) -> tuple[tuple[Point, ...], tuple[Point, ...]]:

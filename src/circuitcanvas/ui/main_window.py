@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QPointF, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QGuiApplication, QKeySequence, QShowEvent
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from circuitcanvas.domain.circuit import Circuit
+from circuitcanvas.domain.circuit import Circuit, CircuitSnapshot
+from circuitcanvas.domain.layout import BATTERY_POSITION
 from circuitcanvas.domain.serialization import CircuitFileError, load_circuit, save_circuit
 from circuitcanvas.examples import EXAMPLES, Example, load_example
 from circuitcanvas.solver.equations import EquationLine, build_equation_report
@@ -57,6 +58,10 @@ class MainWindow(QMainWindow):
         self._fit_to_screen(1440, 900)
         self.circuit = Circuit.starter_loop(12.0)
         self.current_result: SimulationResult | None = None
+        # The circuit as it was when ``current_result`` was solved. Edits made while
+        # the next solve runs must not be mixed with the older numbers.
+        self._result_snapshot: CircuitSnapshot | None = None
+        self._requested_snapshot: CircuitSnapshot | None = None
         self.current_time_index = 0
         self._current_path: Path | None = None
         self._source_edit_session = 0
@@ -87,7 +92,7 @@ class MainWindow(QMainWindow):
         self._update_title()
         self.details.set_status("info", "Working out the circuit…")
         self.details.clear_readings(0)
-        self.controller.request(self.circuit.revision, self.circuit.snapshot())
+        self._request_solve(self.circuit.revision, self.circuit.snapshot())
 
     def _fit_to_screen(self, width: int, height: int) -> None:
         """Open at the preferred size, but never larger than the screen's free area."""
@@ -410,12 +415,26 @@ class MainWindow(QMainWindow):
             component_id = self.scene.add_component_in_series(kind)
             self.view.show_all_if_hidden()
             return component_id
-        return self.scene.insert_component_for_test(kind)
+        # No wire to join (every wire was deleted): put it beside the battery, clear
+        # of anything already there, for the student to wire up.
+        x = BATTERY_POSITION[0] + 240.0
+        y = BATTERY_POSITION[1]
+        taken = set(self.circuit.positions.values())
+        while (x, y) in taken:
+            x += 160.0
+        component_id = self.scene.insert_component_at(kind, QPointF(x, y))
+        self.view.show_all_if_hidden()
+        return component_id
+
+    def _request_solve(self, revision: int, snapshot: CircuitSnapshot) -> None:
+        """Ask for a new solve, remembering exactly which snapshot it is for."""
+        self._requested_snapshot = snapshot
+        self.controller.request(revision, snapshot)
 
     def _circuit_changed(self, revision: int) -> None:
         self.circuit = self.scene.circuit
         self._update_title()
-        self.controller.request(revision, self.circuit.snapshot())
+        self._request_solve(revision, self.circuit.snapshot())
 
     def _selection_changed(self, component_id: str) -> None:
         component = self.circuit.components.get(component_id)
@@ -532,9 +551,10 @@ class MainWindow(QMainWindow):
     # ----- Results ----------------------------------------------------------------------
 
     def _apply_result(self, revision: int, result: SimulationResult) -> None:
-        if revision != self.circuit.revision:
+        if revision != self.circuit.revision or self._requested_snapshot is None:
             return
         self.current_result = result
+        self._result_snapshot = self._requested_snapshot
         index = len(result.time) - 1
         self.playback.set_timeline(samples=len(result.time), duration=float(result.time[-1]))
         self.time_bar.set_timeline(result.time)
@@ -568,6 +588,7 @@ class MainWindow(QMainWindow):
             return
         problem = describe(diagnostics[0], has_components=bool(self.circuit.components))
         self.current_result = None
+        self._result_snapshot = None
         self.playback.set_playing(False)
         self.time_bar.clear()
         self.equations.clear()
@@ -603,17 +624,20 @@ class MainWindow(QMainWindow):
         self.time_bar.set_index(index)
         self.analysis.set_cursor_index(index)
         self.scene.set_result(result, index)
-        flows = reconstruct_wire_flows(self.circuit.snapshot(), result, index)
+        snapshot = self._result_snapshot
+        if snapshot is None:
+            return
+        flows = reconstruct_wire_flows(snapshot, result, index)
         self.scene.set_wire_currents(dict(flows.currents))
         if self._equations_visible():
             self._refresh_equations()
         self._update_readings()
 
     def _refresh_equations(self) -> None:
-        if self.current_result is not None:
+        if self.current_result is not None and self._result_snapshot is not None:
             self.equations.set_report(
                 build_equation_report(
-                    self.circuit.snapshot(), self.current_result, self.current_time_index
+                    self._result_snapshot, self.current_result, self.current_time_index
                 )
             )
 
@@ -643,7 +667,7 @@ class MainWindow(QMainWindow):
                 "Battery",
                 result.time,
                 self._battery_series(result),
-                title="Battery over time · select a component to see its own graphs",
+                title="Battery over time",
             )
         self.analysis.set_cursor_index(self.current_time_index)
 
@@ -754,6 +778,8 @@ class MainWindow(QMainWindow):
     def _replace_circuit(self, circuit: Circuit) -> None:
         self.circuit = circuit
         self.current_result = None
+        self._result_snapshot = None
+        self.playback.set_playing(False)
         self.scene.replace_circuit(circuit)
         self.inspector.clear_component()
         self.details.show_overview()
@@ -765,7 +791,7 @@ class MainWindow(QMainWindow):
         self._sync_source_control()
         self.view.fit_circuit()
         self._update_title()
-        self.controller.request(circuit.revision, circuit.snapshot())
+        self._request_solve(circuit.revision, circuit.snapshot())
 
     def save_file(self) -> bool:
         """Save to the current file, asking for a name the first time. Returns success."""
@@ -839,8 +865,9 @@ class MainWindow(QMainWindow):
         except CircuitFileError as exc:
             QMessageBox.warning(self, "Could not open circuit", str(exc))
             return False
-        self._current_path = path
         self._replace_circuit(circuit)
+        self._current_path = path
+        self._update_title()
         return True
 
     # ----- Exports ----------------------------------------------------------------

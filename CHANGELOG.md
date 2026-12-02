@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Dropping a part on the very end of a wire, or right-clicking "Add … here" next to a dot,
+  now puts it into the wire instead of failing.
+- Clicking a palette part after deleting every wire adds it beside the battery.
+- Editing while the circuit plays no longer mixes the new circuit with the old numbers.
+- Opening a document while another is still being solved can no longer show the old
+  document's results.
+- A file whose wires point at missing parts is refused with a clear message, and the open
+  circuit stays as it was.
+- A spare ring of wire joined to nothing no longer makes the whole circuit unsolvable.
+- The automatic time span shows the ringing of a lightly damped RLC circuit, and no longer
+  misses a slow part beside a much faster one.
+- The "bypassed" note no longer suggests dragging the part onto the wire, which did nothing.
+- Choosing an equation group in Kirchhoff's laws clears the previous equation and outline.
+- Saving writes the whole file first and then swaps it in, so a crash cannot leave it half
+  written.
+- Typing `2e-1` as the time span means 0.2 s; the table shows values with units; typed part
+  values far outside a sensible range are refused.
+- The graph header shortens with "…" on small windows, and the plots keep a usable height.
+
 ## 0.4.1
 
 Building a circuit no longer leaves you with a mess to clean up.
