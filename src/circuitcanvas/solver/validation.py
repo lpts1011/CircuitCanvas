@@ -64,6 +64,22 @@ def validate(snapshot: CircuitSnapshot) -> tuple[Diagnostic, ...]:
                     "A wire ends at an unconnected junction.",
                 ),
             )
+    else:
+        # Every wire was deleted: a component added since then has terminals of its
+        # own ("loose_…" nodes) that nothing touches. Say that, not "the loop is open".
+        unwired = tuple(
+            component.id
+            for component in snapshot.components
+            if component.node_a.startswith("loose_") or component.node_b.startswith("loose_")
+        )
+        if unwired:
+            return (
+                Diagnostic(
+                    "dangling-terminal",
+                    "A component terminal is not connected. Draw a wire from each orange terminal.",
+                    unwired,
+                ),
+            )
     if not snapshot.components:
         return (
             Diagnostic(
