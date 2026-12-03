@@ -29,8 +29,9 @@ QUICK_START_HTML = (
     + """
 <h2>Build your first circuit</h2>
 <ol>
-  <li><b>Add a component.</b> Click <i>Resistor</i>, <i>Capacitor</i> or <i>Inductor</i>
-  on the left. It is placed in series where there is room, and the loop grows when it
+  <li><b>Add a component.</b> Click a part on the left: <i>Resistor</i>, <i>Lamp</i>,
+  <i>Capacitor</i>, <i>Inductor</i>, <i>Battery</i>, <i>Switch</i>, <i>Ammeter</i> or
+  <i>Voltmeter</i>. It is placed in series where there is room, and the loop grows when it
   gets crowded. You can also drag it onto the exact wire you want.</li>
   <li><b>Set its value.</b> Double-click the component, or select it and use the
   <i>Details</i> panel on the right. Type values such as <code>4.7k</code>,
@@ -57,8 +58,25 @@ QUICK_START_HTML = (
   stays complete. Every edit can be undone.</li>
 </ul>
 
+<h3>Lamps, batteries, meters and switches</h3>
+<ul>
+  <li>A <b>lamp</b> is a resistor that glows brighter the more power it takes (fully at
+  12 W). Two lamps in series share the battery and shine less.</li>
+  <li>An extra <b>battery</b> goes in with its + end (the long plate) facing on round the
+  loop, so it adds to the main battery. Rotate it twice to turn it against it.</li>
+  <li>An <b>ammeter</b> has no resistance and shows only current: put it in series. A
+  <b>voltmeter</b> lets no current through and shows only voltage: connect it across a
+  part. Put the wrong way round, you get a message saying why.</li>
+  <li>Double-click a <b>switch</b> to open or close it. Closed it is a wire, open it is a
+  gap; the circuit is worked out again from the moment the battery is connected.</li>
+</ul>
+
 <h3>Understanding what you see</h3>
 <ul>
+  <li><b>Signs</b>: every part has a small blue <b>+</b> and <b>−</b> by its ends and an
+  orange arrow on one lead. Its voltage is the + end minus the − end, and its current
+  is positive when it flows the way the arrow points. A negative reading just means
+  the other way round.</li>
   <li><b>Time span</b>: <i>Auto</i> simulates long enough for capacitors to charge and
   inductor currents to settle (about five time constants). A circuit that rings for
   a long time gets a shorter span, so the oscillation stays visible; it may not have
@@ -68,6 +86,9 @@ QUICK_START_HTML = (
   filled in. ✓ means the equation balances.</li>
   <li>If the circuit cannot be solved, a message above the circuit says what to fix and
   the component that causes it is outlined in red.</li>
+  <li><b>Your work is kept safe</b>: unsaved changes are copied aside every 30 seconds,
+  and offered back if CircuitCanvas closes before you save. <b>File ▸ Open Recent</b>
+  lists the circuits you opened or saved lately.</li>
 </ul>
 
 <h3>Moving around</h3>
@@ -83,7 +104,7 @@ _GESTURES = (
     ("Drag an orange loose wire end", "Continue that wire"),
     ("Shift + drag a junction dot", "Draw a wire from a junction"),
     ("Double-click a wire", "Add a draggable bend"),
-    ("Double-click a component", "Edit its value"),
+    ("Double-click a component", "Edit its value (a switch opens or closes)"),
     ("Double-click the battery", "Edit the battery voltage"),
     ("Scroll / two-finger swipe", "Pan the canvas"),
     ("⌘/Ctrl + scroll, or pinch", "Zoom"),
@@ -120,7 +141,8 @@ ABOUT_HTML = (
     _STYLE
     + f"""
 <h2>CircuitCanvas {escape(__version__)}</h2>
-<p>An interactive RLC circuit builder and time-domain simulator.</p>
+<p>An interactive circuit builder and time-domain simulator: resistors, lamps,
+capacitors, inductors, batteries, switches and meters.</p>
 <p class="muted">Circuits are solved with Modified Nodal Analysis and implicit
 trapezoidal integration, with no external simulator.</p>
 <p>Released under the MIT License.<br>

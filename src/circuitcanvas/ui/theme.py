@@ -37,13 +37,38 @@ COMPONENT_COLORS = {
     "resistor": ("#ef4444", "#fff7f7"),
     "capacitor": ("#f59e0b", "#fffbeb"),
     "inductor": ("#8b5cf6", "#faf5ff"),
+    "lamp": ("#ca8a04", "#fefce8"),
+    "battery": ("#2563eb", "#eff6ff"),
+    "ammeter": ("#0f766e", "#f0fdfa"),
+    "voltmeter": ("#0369a1", "#f0f9ff"),
+    "switch": ("#475569", "#f8fafc"),
 }
 
 KIND_NAMES = {
     "resistor": "Resistor",
     "capacitor": "Capacitor",
     "inductor": "Inductor",
+    "lamp": "Lamp",
+    "battery": "Battery",
+    "ammeter": "Ammeter",
+    "voltmeter": "Voltmeter",
+    "switch": "Switch",
 }
+
+#: Order of the parts in the palette and the right-click menu.
+PALETTE_KINDS = (
+    "resistor",
+    "lamp",
+    "capacitor",
+    "inductor",
+    "battery",
+    "switch",
+    "ammeter",
+    "voltmeter",
+)
+
+#: Glow of a lamp at full brightness.
+LAMP_GLOW = "#facc15"
 
 STYLESHEET = f"""
 QMainWindow {{ background: {WINDOW}; }}

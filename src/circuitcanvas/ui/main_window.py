@@ -24,12 +24,13 @@ from PySide6.QtWidgets import (
 )
 
 from circuitcanvas.domain.circuit import Circuit, CircuitSnapshot
+from circuitcanvas.domain.components import Switch
 from circuitcanvas.domain.layout import BATTERY_POSITION
 from circuitcanvas.domain.serialization import CircuitFileError, load_circuit, save_circuit
 from circuitcanvas.examples import EXAMPLES, Example, load_example
 from circuitcanvas.solver.equations import EquationLine, build_equation_report
 from circuitcanvas.solver.results import BranchResult, SimulationResult
-from circuitcanvas.solver.validation import Diagnostic
+from circuitcanvas.solver.validation import Diagnostic, blocking_parts
 from circuitcanvas.solver.wire_flow import reconstruct_wire_flows
 
 from .analysis_panel import AnalysisPanel
@@ -41,9 +42,10 @@ from .formatting import format_si
 from .help import ABOUT_HTML, QUICK_START_HTML, HelpDialog, shortcuts_html
 from .icons import icon
 from .inspector import ComponentInspector
-from .messages import describe, describe_bypassed
+from .messages import describe, describe_blocked, describe_bypassed, describe_open_switches
 from .palette import ComponentPalette
 from .playback import PlaybackController
+from .session_store import Recovery, SessionStore
 from .simulation_controller import SimulationController
 from .theme import KIND_NAMES
 from .time_bar import TimeBar
@@ -52,8 +54,21 @@ from .time_bar import TimeBar
 class MainWindow(QMainWindow):
     """Canvas in the middle, components on the left, details on the right, graphs below."""
 
-    def __init__(self, *, debounce_ms: int = 150) -> None:
+    #: How often unsaved work is copied to the autosave file.
+    AUTOSAVE_MS = 30_000
+
+    def __init__(
+        self,
+        *,
+        debounce_ms: int = 150,
+        store: SessionStore | None = None,
+        autosave_ms: int | None = None,
+    ) -> None:
         super().__init__()
+        # Recent files and autosave. Without a store nothing is written to disk.
+        self.store = store if store is not None else SessionStore()
+        #: A recovered autosave counts as unsaved work until it is saved.
+        self._recovered = False
         self.setMinimumSize(1000, 640)
         self._fit_to_screen(1440, 900)
         self.circuit = Circuit.starter_loop(12.0)
@@ -93,6 +108,11 @@ class MainWindow(QMainWindow):
         self.details.set_status("info", "Working out the circuit…")
         self.details.clear_readings(0)
         self._request_solve(self.circuit.revision, self.circuit.snapshot())
+
+        self.autosave_timer = QTimer(self)
+        self.autosave_timer.setInterval(self.AUTOSAVE_MS if autosave_ms is None else autosave_ms)
+        self.autosave_timer.timeout.connect(self.autosave_now)
+        self.autosave_timer.start()
 
     def _fit_to_screen(self, width: int, height: int) -> None:
         """Open at the preferred size, but never larger than the screen's free area."""
@@ -264,6 +284,9 @@ class MainWindow(QMainWindow):
 
         file_menu = menu_bar.addMenu("&File")
         file_menu.addActions([self.new_action, self.open_action])
+        self.recent_menu = file_menu.addMenu("Open Recent")
+        self.recent_menu.aboutToShow.connect(self._rebuild_recent_menu)
+        self._rebuild_recent_menu()
         self.examples_menu = file_menu.addMenu("Open Example")
         for example in EXAMPLES:
             action = self.examples_menu.addAction(example.title)
@@ -466,10 +489,14 @@ class MainWindow(QMainWindow):
         self._update_readings()
 
     def edit_component(self, component_id: str) -> None:
-        """Select a component and put the cursor in its value field."""
+        """Select a component and put the cursor in its value field (a switch flips)."""
         if component_id not in self.scene.component_items:
             return
+        component = self.circuit.components[component_id]
         self.scene.select_only(component_id)
+        if isinstance(component, Switch):
+            self._update_value(component_id, 0.0 if component.closed else 1.0)
+            return
         self.sidebar_tabs.setCurrentWidget(self.details)
         self.inspector.focus_value()
 
@@ -576,21 +603,18 @@ class MainWindow(QMainWindow):
         self.playback.set_timeline(samples=len(result.time), duration=float(result.time[-1]))
         self.time_bar.set_timeline(result.time)
         self.analysis.show_time_span(
-            float(result.time[-1]), auto=self.circuit.settings.auto_duration
+            float(result.time[-1]),
+            auto=self.circuit.settings.auto_duration,
+            shortened=bool(result.metrics.get("span_shortened", 0.0)),
         )
         self.scene.set_problem_components(())
         solved = (
             "✓ Circuit solved. Press <b>Play</b>, or drag the time slider at the top, "
             "to watch it change after the battery is connected."
         )
-        bypassed = tuple(
-            component.id
-            for component in self.circuit.snapshot().components
-            if component.node_a == component.node_b
-        )
-        if bypassed:
+        note = self._zero_reading_note()
+        if note:
             # Solved, but a zero reading with no explanation looks like a bug.
-            note = describe_bypassed(bypassed)
             self.view.show_banner("info", note)
             self.details.set_status("info", f"{solved}<br><br>ℹ {note}")
         else:
@@ -599,6 +623,29 @@ class MainWindow(QMainWindow):
         self._refresh_graph()
         self._show_time_index(index)
         self._refresh_equations()
+
+    def _zero_reading_note(self) -> str:
+        """Why some readings are zero: a bypassed part, an open switch, a voltmeter in series."""
+        snapshot = self.circuit.snapshot()
+        notes = []
+        bypassed = tuple(
+            component.id
+            for component in snapshot.components
+            if component.node_a == component.node_b
+        )
+        if bypassed:
+            notes.append(describe_bypassed(bypassed))
+        open_switches = tuple(
+            component.id
+            for component in snapshot.components
+            if isinstance(component, Switch) and not component.closed
+        )
+        blockers = blocking_parts(snapshot)
+        if blockers:
+            notes.append(describe_blocked(blockers, open_switches))
+        elif open_switches:
+            notes.append(describe_open_switches(open_switches))
+        return " ".join(notes)
 
     def _apply_diagnostics(self, revision: int, diagnostics: tuple[Diagnostic, ...]) -> None:
         if revision != self.circuit.revision:
@@ -739,7 +786,79 @@ class MainWindow(QMainWindow):
 
     @property
     def has_unsaved_changes(self) -> bool:
-        return not self.scene.command_stack.is_clean
+        return self._recovered or not self.scene.command_stack.is_clean
+
+    # ----- Recent files and autosave ------------------------------------------------
+
+    def _rebuild_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        recent = self.store.recent_files()
+        for path in recent:
+            action = self.recent_menu.addAction(path.name)
+            action.setToolTip(str(path))
+            action.setStatusTip(str(path))
+            action.triggered.connect(lambda checked=False, chosen=path: self.open_recent(chosen))
+        if not recent:
+            empty = self.recent_menu.addAction("No recent files")
+            empty.setEnabled(False)
+            return
+        self.recent_menu.addSeparator()
+        self.recent_menu.addAction("Clear Recent Files", self._clear_recent)
+        self.recent_menu.setToolTipsVisible(True)
+
+    def _clear_recent(self) -> None:
+        self.store.clear_recent()
+        self._rebuild_recent_menu()
+
+    def open_recent(self, path: Path) -> bool:
+        if not path.exists():
+            QMessageBox.warning(self, "File not found", f"{path} is no longer there.")
+            self._rebuild_recent_menu()
+            return False
+        return self.open_document(path)
+
+    def _document_name(self) -> str:
+        return self._current_path.name if self._current_path is not None else self._untitled_name
+
+    def autosave_now(self) -> None:
+        """Copy unsaved work aside, so a crash or flat battery loses a minute at most."""
+        if self.has_unsaved_changes:
+            self.store.write_autosave(self.circuit, self._current_path, self._document_name())
+        else:
+            self.store.clear_autosave()
+
+    def _ask_recover(self, recovery: Recovery) -> bool:
+        """Ask whether to restore unsaved work. Tests replace this to avoid a dialog."""
+        answer = QMessageBox.question(
+            self,
+            "Recover unsaved work?",
+            f"CircuitCanvas closed before you saved {recovery.name}.\n\n"
+            "Do you want to continue where you left off?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def offer_recovery(self) -> bool:
+        """At start-up, offer back the work an earlier session never saved."""
+        recovery = self.store.pending_recovery()
+        if recovery is None:
+            return False
+        if not self._ask_recover(recovery):
+            self.store.clear_autosave()
+            return False
+        try:
+            circuit = load_circuit(recovery.autosave)
+        except CircuitFileError:
+            self.store.clear_autosave()
+            return False
+        self._replace_circuit(circuit)
+        self._current_path = recovery.source
+        self._untitled_name = recovery.name
+        self._recovered = True
+        self._update_title()
+        self.statusBar().showMessage("Recovered your unsaved work. Save it to keep it.", 8000)
+        return True
 
     def _update_title(self) -> None:
         name = self._current_path.name if self._current_path is not None else self._untitled_name
@@ -774,6 +893,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._confirm_discard_changes():
             self.playback.set_playing(False)
+            self.autosave_timer.stop()
+            # Closed on purpose, saved or discarded: nothing left to recover.
+            self.store.clear_autosave()
             event.accept()
         else:
             event.ignore()
@@ -793,6 +915,7 @@ class MainWindow(QMainWindow):
         self._replace_circuit(Circuit.starter_loop(self.source_voltage.value()))
 
     def _replace_circuit(self, circuit: Circuit) -> None:
+        self._recovered = False
         self.circuit = circuit
         self.current_result = None
         self._result_snapshot = None
@@ -841,7 +964,10 @@ class MainWindow(QMainWindow):
             )
             return False
         self._current_path = path
+        self._recovered = False
         self.scene.command_stack.mark_clean()
+        self.store.add_recent(path)
+        self.store.clear_autosave()
         self._update_title()
         self.statusBar().showMessage(f"Saved {path.name}", 4000)
         return True
@@ -884,6 +1010,7 @@ class MainWindow(QMainWindow):
             return False
         self._replace_circuit(circuit)
         self._current_path = path
+        self.store.add_recent(path)
         self._update_title()
         return True
 

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- New parts for the classroom: a **lamp** that glows with the power it takes, extra
+  **batteries** (added with their + end on round the loop, so they add up), an ideal
+  **ammeter** and **voltmeter**, and a **switch** you open or close with a double-click.
+  An open switch, or a voltmeter in series, still solves and says why no current flows;
+  an ammeter across a battery, or two batteries side by side, is explained as a short.
+- Every part shows a blue + and − by its ends and an orange arrow on one lead, so the
+  sign of its voltage and current is clear; the tooltip and help explain the convention.
+- **Open Recent** in the File menu, and an **autosave** every 30 seconds that offers
+  unsaved work back if the app closes before you save.
+- When Auto shortens the time span to keep a ringing circuit's oscillation visible, a
+  note beside the graph numbers says so.
+
 ### Fixed
 
 - A part dropped on a wire's end (beside the battery, at a corner or a junction) now sits

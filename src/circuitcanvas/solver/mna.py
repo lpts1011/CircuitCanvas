@@ -8,7 +8,15 @@ import numpy as np
 from numpy.typing import NDArray
 
 from circuitcanvas.domain.circuit import CircuitSnapshot
-from circuitcanvas.domain.components import Capacitor, Inductor, Resistor
+from circuitcanvas.domain.components import (
+    Capacitor,
+    Component,
+    Inductor,
+    Lamp,
+    Resistor,
+    is_source_like,
+    source_voltage,
+)
 
 FloatArray = NDArray[np.float64]
 
@@ -49,19 +57,38 @@ def _stamp_incidence(
         matrix[auxiliary, ib] -= 1.0
 
 
+def stamps(component: Component) -> bool:
+    """Whether a part puts anything into the equations.
+
+    A voltmeter and an open switch carry no current. So does an ammeter or closed
+    switch whose two ends a wire already joins: it is bypassed, and as a 0 V source
+    between one node and itself it would make the system singular.
+    """
+    if isinstance(component, Resistor | Lamp | Capacitor | Inductor):
+        return True
+    return is_source_like(component) and component.node_a != component.node_b
+
+
+def has_branch_current(component: Component) -> bool:
+    """Parts whose current is an unknown of its own: inductors and source-like parts."""
+    return isinstance(component, Inductor) or (stamps(component) and is_source_like(component))
+
+
 def assemble(snapshot: CircuitSnapshot) -> MNASystem:
     ground = snapshot.source.node_b
-    # Only nodes that touch the battery or a component carry an equation. A spare
-    # ring of wire joined to nothing has no element to fix its voltage, and keeping
-    # it would make the whole system singular.
+    # Only nodes that touch the battery or a part that conducts carry an equation.
+    # A spare ring of wire joined to nothing, or a node reached only through a
+    # voltmeter or an open switch, has nothing to fix its voltage, and keeping it
+    # would make the whole system singular.
     used = {snapshot.source.node_a, snapshot.source.node_b}
     for component in snapshot.components:
-        used.update((component.node_a, component.node_b))
+        if stamps(component):
+            used.update((component.node_a, component.node_b))
     node_names = sorted(node for node in snapshot.nodes if node != ground and node in used)
     node_indices = {node: index for index, node in enumerate(node_names)}
-    inductors = [component for component in snapshot.components if isinstance(component, Inductor)]
+    branch_parts = [component for component in snapshot.components if has_branch_current(component)]
     source_index = len(node_names)
-    size = len(node_names) + 1 + len(inductors)
+    size = len(node_names) + 1 + len(branch_parts)
     g = np.zeros((size, size), dtype=float)
     c = np.zeros_like(g)
     source_vector = np.zeros(size, dtype=float)
@@ -78,7 +105,9 @@ def assemble(snapshot: CircuitSnapshot) -> MNASystem:
 
     next_aux = source_index + 1
     for component in snapshot.components:
-        if isinstance(component, Resistor):
+        if not stamps(component):
+            continue
+        if isinstance(component, Resistor | Lamp):
             _stamp_pair(
                 g,
                 node_indices,
@@ -94,16 +123,23 @@ def assemble(snapshot: CircuitSnapshot) -> MNASystem:
                 component.node_b,
                 component.capacitance,
             )
-        else:
+        elif isinstance(component, Inductor):
             _stamp_incidence(g, node_indices, component.node_a, component.node_b, next_aux)
             c[next_aux, next_aux] -= component.inductance
+            component_aux_indices[component.id] = next_aux
+            next_aux += 1
+        else:
+            # Battery, ammeter or closed switch: V(a) − V(b) = its voltage (0 V for
+            # the wire-like parts), with its current as an extra unknown.
+            _stamp_incidence(g, node_indices, component.node_a, component.node_b, next_aux)
+            source_vector[next_aux] = source_voltage(component)
             component_aux_indices[component.id] = next_aux
             next_aux += 1
 
     unknowns = (
         tuple(node_names)
         + (f"I({snapshot.source.id})",)
-        + tuple(f"I({component.id})" for component in inductors)
+        + tuple(f"I({component.id})" for component in branch_parts)
     )
     return MNASystem(
         g,

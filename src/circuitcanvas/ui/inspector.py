@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from circuitcanvas.domain.components import Component
+from circuitcanvas.domain.components import KINDS_WITH_VALUE, Component, ComponentKind, Switch
 
 from .formatting import BASE_UNITS, format_component_value, format_si, parse_quantity
 
@@ -25,11 +25,24 @@ _UNITS = {
     "resistor": {"Ω": 1.0, "kΩ": 1e3, "MΩ": 1e6},
     "capacitor": {"pF": 1e-12, "nF": 1e-9, "μF": 1e-6, "mF": 1e-3, "F": 1.0},
     "inductor": {"μH": 1e-6, "mH": 1e-3, "H": 1.0},
+    "lamp": {"Ω": 1.0, "kΩ": 1e3},
+    "battery": {"mV": 1e-3, "V": 1.0},
 }
 _RANGES = {
     "resistor": (0.1, 10e6),
     "capacitor": (1e-12, 1.0),
     "inductor": (1e-6, 100.0),
+    "lamp": (0.1, 10e3),
+    "battery": (0.1, 100.0),
+}
+#: What a part without a value does, shown where the value field would be.
+_NO_VALUE_NOTES = {
+    "ammeter": "An ideal ammeter has no resistance. It shows the current through it, "
+    "so connect it in series, in the path of the current you want to measure.",
+    "voltmeter": "An ideal voltmeter lets no current through. It shows the voltage "
+    "across it, so connect it across a part, in parallel with it.",
+    "switch": "Closed, the switch is a wire; open, it is a gap and no current flows "
+    "through it. The circuit is solved again from t = 0 each time you flip it.",
 }
 #: Typed values may go beyond the slider, but not so far that the ideal circuit
 #: produces meaningless currents or an ill-conditioned solve.
@@ -37,6 +50,8 @@ _TYPED_LIMITS = {
     "resistor": (1e-3, 1e9),
     "capacitor": (1e-15, 10.0),
     "inductor": (1e-9, 1e3),
+    "lamp": (1e-3, 1e6),
+    "battery": (1e-3, 1e3),
 }
 
 
@@ -72,10 +87,26 @@ class ComponentInspector(QWidget):
         layout.addWidget(self.empty_hint)
 
         self.editor = QWidget()
-        editor_layout = QVBoxLayout(self.editor)
-        editor_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout = QVBoxLayout(self.editor)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.editor)
         layout.addStretch()
+
+        # A switch is set with one button instead of a number.
+        self.switch_button = QPushButton()
+        self.switch_button.setToolTip("Flip the switch (or double-click it on the canvas)")
+        self.switch_button.clicked.connect(self._toggle_switch)
+        outer_layout.addWidget(self.switch_button)
+        self.note_label = QLabel("")
+        self.note_label.setWordWrap(True)
+        self.note_label.setStyleSheet("color:#64748b;font-size:11px")
+        outer_layout.addWidget(self.note_label)
+
+        # Value field, unit, slider and messages: hidden for parts without a value.
+        self.value_box = QWidget()
+        editor_layout = QVBoxLayout(self.value_box)
+        editor_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.addWidget(self.value_box)
 
         form = QFormLayout()
         self.value_edit = QLineEdit()
@@ -116,7 +147,7 @@ class ComponentInspector(QWidget):
         row.addWidget(self.parallel_button)
         row.addWidget(self.rotate_button)
         row.addWidget(self.delete_button)
-        editor_layout.addLayout(row)
+        outer_layout.addLayout(row)
 
         self.value_edit.editingFinished.connect(self._commit_value)
         self.unit_combo.currentTextChanged.connect(self._unit_changed)
@@ -135,6 +166,19 @@ class ComponentInspector(QWidget):
         self.empty_hint.hide()
         self.editor.show()
         self.heading.setText(f"{component.id} · {component.kind.value.upper()}")
+        has_value = component.kind in KINDS_WITH_VALUE
+        self.value_box.setVisible(has_value)
+        self.switch_button.setVisible(isinstance(component, Switch))
+        if isinstance(component, Switch):
+            self.switch_button.setText(
+                "Open the switch" if component.closed else "Close the switch"
+            )
+        note = _NO_VALUE_NOTES.get(component.kind.value, "")
+        self.note_label.setText(note)
+        self.note_label.setVisible(bool(note))
+        if not has_value:
+            self.error_label.clear()
+            return
         units = _UNITS[component.kind.value]
         self.unit_combo.blockSignals(True)
         self.unit_combo.clear()
@@ -166,8 +210,14 @@ class ComponentInspector(QWidget):
             self.value_edit.setFocus(Qt.FocusReason.OtherFocusReason)
             self.value_edit.selectAll()
 
+    def _toggle_switch(self) -> None:
+        if isinstance(self.component, Switch):
+            self.value_changed.emit(self.component.id, 0.0 if self.component.closed else 1.0)
+
     @staticmethod
     def _preferred_unit(kind: str, value: float) -> str:
+        if kind == ComponentKind.BATTERY:
+            return "mV" if value < 1.0 else "V"
         if kind == "capacitor":
             if value < 1e-9:
                 return "pF"
@@ -184,14 +234,14 @@ class ComponentInspector(QWidget):
             if value < 1:
                 return "mH"
             return "H"
-        if value >= 1e6:
+        if value >= 1e6 and kind == "resistor":
             return "MΩ"
         if value >= 1e3:
             return "kΩ"
         return "Ω"
 
     def _show_si_value(self) -> None:
-        if self.component is None:
+        if self.component is None or self.component.kind not in KINDS_WITH_VALUE:
             return
         factor = _UNITS[self.component.kind.value][self.unit_combo.currentText()]
         self.value_edit.setText(f"{self._si_value / factor:.12g}")
@@ -200,7 +250,7 @@ class ComponentInspector(QWidget):
         self._show_si_value()
 
     def _commit_value(self) -> None:
-        if self.component is None:
+        if self.component is None or self.component.kind not in KINDS_WITH_VALUE:
             return
         if not self.value_edit.text().strip():
             self._show_si_value()
@@ -242,7 +292,7 @@ class ComponentInspector(QWidget):
         self.value_changed.emit(self.component.id, value)
 
     def sync_slider_to_value(self) -> None:
-        if self.component is None:
+        if self.component is None or self.component.kind not in KINDS_WITH_VALUE:
             return
         low, high = _RANGES[self.component.kind.value]
         clipped = min(high, max(low, self._si_value))
@@ -254,7 +304,7 @@ class ComponentInspector(QWidget):
         self.slider.blockSignals(False)
 
     def _slider_changed(self, position: int) -> None:
-        if self.component is None:
+        if self.component is None or self.component.kind not in KINDS_WITH_VALUE:
             return
         low, high = _RANGES[self.component.kind.value]
         exponent = math.log10(low) + position / 1000 * (math.log10(high) - math.log10(low))

@@ -8,11 +8,11 @@ import numpy as np
 from scipy.linalg import LinAlgError, lu_factor, lu_solve  # type: ignore[import-untyped]
 
 from circuitcanvas.domain.circuit import CircuitSnapshot, SimulationSettings
-from circuitcanvas.domain.components import Capacitor, Resistor
+from circuitcanvas.domain.components import Capacitor, Inductor, Lamp, Resistor
 
 from .mna import MNASystem, assemble
 from .results import BranchResult, SimulationResult
-from .timescale import estimate_time_span
+from .timescale import time_span_estimate
 from .validation import validate
 
 
@@ -29,10 +29,18 @@ def _node_voltage(system: MNASystem, state: np.ndarray, node: str) -> np.ndarray
 
 def resolve_settings(settings: SimulationSettings, system: MNASystem) -> SimulationSettings:
     """Replace the span with one fitted to the circuit when automatic spans are on."""
+    return _resolve(settings, system)[0]
+
+
+def _resolve(settings: SimulationSettings, system: MNASystem) -> tuple[SimulationSettings, bool]:
+    """The settings to run with, and whether the automatic span was shortened."""
     if not settings.auto_duration:
-        return settings
-    span = estimate_time_span(system, settings.samples)
-    return settings if span is None else replace(settings, duration=span)
+        return settings, False
+    estimate = time_span_estimate(system, settings.samples)
+    if estimate is None:
+        return settings, False
+    span, shortened = estimate
+    return replace(settings, duration=span), shortened
 
 
 def _solve_state(
@@ -92,23 +100,28 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
         raise CircuitSimulationError(diagnostics[0].message)
 
     system = assemble(snapshot)
-    time, state, residual = _solve_state(resolve_settings(snapshot.settings, system), system)
+    settings, shortened = _resolve(snapshot.settings, system)
+    time, state, residual = _solve_state(settings, system)
     dt = float(time[1] - time[0])
     node_voltages = {node: _node_voltage(system, state, node) for node in snapshot.nodes}
     branches: dict[str, BranchResult] = {}
 
     for component in snapshot.components:
         voltage = node_voltages[component.node_a] - node_voltages[component.node_b]
-        if isinstance(component, Resistor):
+        energy = np.zeros_like(voltage)
+        if isinstance(component, Resistor | Lamp):
             current = voltage / component.resistance
-            energy = np.zeros_like(voltage)
         elif isinstance(component, Capacitor):
             current = np.zeros_like(voltage)
             current[1:] = component.capacitance * np.diff(voltage) / dt
             energy = 0.5 * component.capacitance * voltage**2
+        elif component.id in system.component_aux_indices:
+            current = state[:, system.component_aux_indices[component.id]].copy()
+            if isinstance(component, Inductor):
+                energy = 0.5 * component.inductance * current**2
         else:
-            current = state[:, system.component_aux_indices[component.id]]
-            energy = 0.5 * component.inductance * current**2
+            # A voltmeter, an open switch, or a bypassed ammeter: no current.
+            current = np.zeros_like(voltage)
         power = voltage * current
         branches[component.id] = BranchResult(voltage, current, power, energy)
 
@@ -133,5 +146,7 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
             "final_source_power_w": float(source_power[-1]),
             "stored_energy_j": total_energy,
             "max_residual": float(np.max(residual)),
+            # 1 when the automatic span stops before the ringing has died away.
+            "span_shortened": 1.0 if shortened else 0.0,
         },
     )

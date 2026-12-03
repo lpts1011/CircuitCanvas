@@ -1,4 +1,4 @@
-"""Left-hand rail for adding resistors, capacitors, and inductors."""
+"""Left-hand rail for adding parts: resistors, lamps, batteries, meters and more."""
 
 from __future__ import annotations
 
@@ -7,12 +7,18 @@ from PySide6.QtGui import QDrag, QMouseEvent
 from PySide6.QtWidgets import QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from .icons import component_icon
-from .theme import KIND_NAMES
+from .theme import KIND_NAMES, PALETTE_KINDS
 
 _DESCRIPTIONS = {
     "resistor": "Limits current. Its voltage and current are proportional (Ohm's law).",
     "capacitor": "Stores energy in an electric field; it charges up over time.",
     "inductor": "Stores energy in a magnetic field; it resists changes in current.",
+    "lamp": "A bulb: a resistor that glows brighter the more power it takes (full at 12 W).",
+    "battery": "An extra battery. The long plate is its + end; batteries add up in series.",
+    "ammeter": "Measures the current through it. It has no resistance: put it in series.",
+    "voltmeter": "Measures the voltage across it. No current flows through it: "
+    "connect it across a part (in parallel).",
+    "switch": "Closed it is a wire, open it is a gap. Double-click it to flip it.",
 }
 
 
@@ -24,10 +30,11 @@ class DraggableComponentButton(QToolButton):
         self.setObjectName("paletteButton")
         self.setText(KIND_NAMES[kind])
         self.setIcon(component_icon(kind))
-        self.setIconSize(QSize(56, 24))
+        self.setIconSize(QSize(48, 20))
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setMinimumHeight(62)
+        # Eight parts fit on a 700 px tall screen.
+        self.setFixedHeight(50)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setToolTip(
             f"{KIND_NAMES[kind]}: {_DESCRIPTIONS[kind]}\n\n"
@@ -64,14 +71,14 @@ class ComponentPalette(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedWidth(96)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 12, 8, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(8, 10, 8, 10)
+        layout.setSpacing(5)
         title = QLabel("Add")
         title.setObjectName("sectionTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(title)
         self.buttons: dict[str, DraggableComponentButton] = {}
-        for kind in ("resistor", "capacitor", "inductor"):
+        for kind in PALETTE_KINDS:
             button = DraggableComponentButton(kind)
             button.clicked.connect(
                 lambda checked=False, value=kind: self.component_clicked.emit(value)
