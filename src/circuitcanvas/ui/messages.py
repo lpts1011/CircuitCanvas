@@ -63,6 +63,14 @@ def describe(diagnostic: Diagnostic, *, has_components: bool) -> Problem:
             "battery's + end back to its − end.",
             ids,
         )
+    if code == "battery-short":
+        return Problem(
+            "problem",
+            f"A wire joins both ends of {_names(ids)}, which is a short circuit. Delete that wire.",
+            ids,
+        )
+    if code == "source-loop":
+        return Problem("problem", _describe_source_loop(diagnostic.component_ids), ids)
     if code == "floating-subcircuit":
         verb = "isn't" if len(ids) == 1 else "aren't"
         return Problem(
@@ -85,4 +93,65 @@ def describe_bypassed(component_ids: tuple[str, ...]) -> str:
     return (
         f"{_names(component_ids)} are bypassed: a wire joins both ends of each, so no "
         "current flows through them. Delete those wires to put them back in the circuit."
+    )
+
+
+def _describe_source_loop(component_ids: tuple[str, ...]) -> str:
+    """Explain a loop of batteries, ammeters and closed switches with nothing else in it."""
+    ammeters = tuple(item for item in component_ids if item.startswith("A"))
+    switches = tuple(item for item in component_ids if item.startswith("S"))
+    batteries = tuple(item for item in component_ids if item == "V1" or item.startswith("B"))
+    if batteries and ammeters:
+        return (
+            f"{_names(ammeters)} {'is' if len(ammeters) == 1 else 'are'} connected straight "
+            "across a battery. An ammeter has no resistance, so this is a short circuit. "
+            "Move it into the path of the current, in series with a part."
+        )
+    if batteries and switches:
+        return (
+            f"Closing {_names(switches)} joins a battery's ends with nothing in between: "
+            "a short circuit. Open the switch, or put a part in series with it."
+        )
+    if len(batteries) > 1:
+        return (
+            f"{_names(batteries)} are connected side by side with nothing between them, "
+            "so the ideal batteries fight each other. Put a resistor or lamp between them."
+        )
+    return (
+        f"{_names(component_ids)} form a loop with no resistance in it around a battery: "
+        "a short circuit. Remove one of them, or add a part to the loop."
+    )
+
+
+def describe_blocked(component_ids: tuple[str, ...], open_switches: tuple[str, ...]) -> str:
+    """Explain why no current flows: a voltmeter in series, or an open switch."""
+    voltmeters = tuple(item for item in component_ids if item.startswith("VM"))
+    if voltmeters and not any(item in open_switches for item in component_ids):
+        return (
+            f"No current flows: {_names(voltmeters)} {'is' if len(voltmeters) == 1 else 'are'} "
+            "in series. A voltmeter lets no current through, so connect it across a part "
+            "(in parallel) instead."
+        )
+    shown = tuple(item for item in component_ids if item in open_switches) or open_switches
+    return (
+        f"{_names(shown)} {'is' if len(shown) == 1 else 'are'} open, so no current flows "
+        "around the loop. Double-click a switch to close it."
+    )
+
+
+def describe_open_switches(open_switches: tuple[str, ...]) -> str:
+    """Name open switches that only cut off a branch, not the whole loop."""
+    one = len(open_switches) == 1
+    verb, pronoun = ("is", "it") if one else ("are", "them")
+    return f"{_names(open_switches)} {verb} open: no current flows through {pronoun}."
+
+
+def describe_bypassing_ammeters(ammeters: tuple[str, ...], shorted: tuple[str, ...]) -> str:
+    """Explain an ammeter connected across a part, the way a voltmeter would go."""
+    one = len(ammeters) == 1
+    return (
+        f"{_names(ammeters)} {'is' if one else 'are'} connected across {_names(shorted)}. "
+        f"An ammeter has no resistance, so the current goes through {'it' if one else 'them'} "
+        f"instead and {_names(shorted)} {'gets' if len(shorted) == 1 else 'get'} none. "
+        "Connect an ammeter in series, in the path of the current."
     )

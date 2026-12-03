@@ -7,11 +7,12 @@ from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject
+from PySide6.QtCore import QEvent, QLockFile, QObject, QStandardPaths
 from PySide6.QtGui import QColor, QFileOpenEvent, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from .ui.main_window import MainWindow
+from .ui.session_store import SessionStore
 from .ui.theme import ACCENT, STYLESHEET, SURFACE, TEXT, WINDOW
 
 
@@ -62,12 +63,38 @@ def main(argv: Sequence[str] | None = None) -> int:
     instance = QApplication.instance()
     app = instance if isinstance(instance, QApplication) else QApplication(arguments)
     configure_application(app)
-    window = MainWindow()
+    data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+    store, lock = session_store(Path(data)) if data else (None, None)
+    window = MainWindow(store=store)
     app.installEventFilter(FileOpenHandler(window))
     window.show()
+    # Unsaved work from a session that ended without closing is offered first; a
+    # file the student double-clicked still opens after it (asking to save the
+    # recovered work before replacing it).
+    window.offer_recovery()
     for path in paths_from_arguments(arguments)[:1]:
         window.open_document(path)
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        if lock is not None:
+            lock.unlock()
+
+
+def session_store(directory: Path) -> tuple[SessionStore, QLockFile | None]:
+    """The store for this copy of the app, and the lock that makes its autosave its own.
+
+    Only the first copy running keeps an autosave: a second one would overwrite the
+    first one's copy, or offer it back while the first is still open.
+    """
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return SessionStore(directory, autosave=False), None
+    lock = QLockFile(str(directory / "session.lock"))
+    if lock.tryLock(0):
+        return SessionStore(directory), lock
+    return SessionStore(directory, autosave=False), None
 
 
 if __name__ == "__main__":

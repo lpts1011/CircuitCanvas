@@ -1,0 +1,183 @@
+{
+  "schema_version": 3,
+  "source": {
+    "id": "V1",
+    "node_a": "n_pos",
+    "node_b": "n_neg",
+    "voltage": 12.0
+  },
+  "components": [
+    {
+      "id": "LP1",
+      "kind": "lamp",
+      "node_a": "loose_LP1_a",
+      "node_b": "loose_LP1_b",
+      "value": 12.0,
+      "rotation": 0
+    },
+    {
+      "id": "S1",
+      "kind": "switch",
+      "node_a": "loose_S1_a",
+      "node_b": "loose_S1_b",
+      "value": 0.0,
+      "rotation": 0
+    },
+    {
+      "id": "VM1",
+      "kind": "voltmeter",
+      "node_a": "loose_VM1_a",
+      "node_b": "loose_VM1_b",
+      "value": 0.0,
+      "rotation": 0
+    }
+  ],
+  "nodes": [
+    "loose_LP1_a",
+    "loose_LP1_b",
+    "loose_S1_a",
+    "loose_S1_b",
+    "loose_VM1_a",
+    "loose_VM1_b",
+    "n_neg",
+    "n_pos"
+  ],
+  "positions": {
+    "LP1": [
+      592.0,
+      290.0
+    ],
+    "S1": [
+      592.0,
+      430.0
+    ],
+    "VM1": [
+      592.0,
+      570.0
+    ]
+  },
+  "rotations": {
+    "LP1": 0,
+    "S1": 180,
+    "VM1": 180
+  },
+  "junctions": [
+    {
+      "id": "J1",
+      "position": [
+        980.0,
+        290.0
+      ]
+    },
+    {
+      "id": "J2",
+      "position": [
+        980.0,
+        430.0
+      ]
+    }
+  ],
+  "wires": [
+    {
+      "id": "W2",
+      "start": {
+        "type": "junction",
+        "id": "J1"
+      },
+      "end": {
+        "type": "junction",
+        "id": "J2"
+      },
+      "route": []
+    },
+    {
+      "id": "W4",
+      "start": {
+        "type": "terminal",
+        "owner": "V1",
+        "terminal": "a"
+      },
+      "end": {
+        "type": "terminal",
+        "owner": "LP1",
+        "terminal": "a"
+      },
+      "route": []
+    },
+    {
+      "id": "W5",
+      "start": {
+        "type": "terminal",
+        "owner": "LP1",
+        "terminal": "b"
+      },
+      "end": {
+        "type": "junction",
+        "id": "J1"
+      },
+      "route": []
+    },
+    {
+      "id": "W6",
+      "start": {
+        "type": "junction",
+        "id": "J2"
+      },
+      "end": {
+        "type": "terminal",
+        "owner": "S1",
+        "terminal": "a"
+      },
+      "route": []
+    },
+    {
+      "id": "W7",
+      "start": {
+        "type": "terminal",
+        "owner": "S1",
+        "terminal": "b"
+      },
+      "end": {
+        "type": "terminal",
+        "owner": "V1",
+        "terminal": "b"
+      },
+      "route": []
+    },
+    {
+      "id": "W8",
+      "start": {
+        "type": "terminal",
+        "owner": "S1",
+        "terminal": "a"
+      },
+      "end": {
+        "type": "terminal",
+        "owner": "VM1",
+        "terminal": "a"
+      },
+      "route": []
+    },
+    {
+      "id": "W9",
+      "start": {
+        "type": "terminal",
+        "owner": "S1",
+        "terminal": "b"
+      },
+      "end": {
+        "type": "terminal",
+        "owner": "VM1",
+        "terminal": "b"
+      },
+      "route": []
+    }
+  ],
+  "settings": {
+    "duration": 0.1,
+    "samples": 1000,
+    "method": "trapezoidal",
+    "auto_duration": true
+  },
+  "open_edge": null
+}

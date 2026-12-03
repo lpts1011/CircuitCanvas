@@ -8,7 +8,7 @@ CircuitCanvas uses Modified Nodal Analysis (MNA) to turn a circuit graph into
 Gx(t)+C\dot{x}(t)=b(t).
 \]
 
-The ground node is the battery's negative terminal. The unknown vector contains every other node voltage, the battery current, and one auxiliary current for each inductor.
+The ground node is the battery's negative terminal. The unknown vector contains every other node voltage, the battery current, and one auxiliary current for each inductor, extra battery, ammeter and closed switch.
 
 ## Component stamps
 
@@ -26,6 +26,16 @@ S(a,b,y)=
 - A capacitor contributes \(S(a,b,C)\) to the dynamic matrix \(C\).
 - An ideal voltage source adds an incidence row and column to \(G\), with its voltage in \(b\).
 - An inductor adds an incidence row and column to \(G\) and \(-L\) on its auxiliary-current diagonal in the dynamic matrix.
+- A lamp is a resistor: \(S(a,b,1/R)\). Its brightness on screen is \(\min(1, \sqrt{P/12\,\text{W}})\).
+- An extra battery is another ideal voltage source, terminal \(a\) its + end. It switches on at \(t = 0\) with the main battery.
+- An ideal ammeter, and a closed switch, are 0 V sources: an incidence row and column with \(0\) in \(b\). The auxiliary unknown is exactly the current through it, and it adds no resistance.
+- An ideal voltmeter, and an open switch, contribute nothing: no current flows through them. The voltmeter's reading is \(v_a - v_b\).
+
+Only the nodes that conducting parts join to the main battery enter the system. A branch joined to it only through voltmeters or open switches carries no current, so it sits at one voltage that the ideal equations leave open; it would make the system singular. CircuitCanvas fills that voltage in after the solve the way real meters settle it: a voltmeter has a very high but finite resistance and an open switch a higher one, so the branch takes the voltage it is joined to through voltmeters (their average, if there are several; failing that, through open switches). A voltmeter across a dead branch therefore reads 0 V, and two voltmeters in series across a battery each read half of it. A branch joined by nothing at all is rejected as floating, as is a second battery cut off from the main one.
+
+An ammeter or closed switch whose ends a wire already joins is bypassed and left out, since a 0 V source from a node to itself would make the system singular. A loop of 0 V parts with a battery in it is a short circuit (an ammeter across a battery, two ideal batteries side by side), so the circuit is rejected with a message naming the parts in the loop. A loop of only ammeters and closed switches, such as two closed switches side by side, fixes the total current through them but not each one's share; the system is then solved by its least-norm solution, which shares the current equally. An ammeter connected across a part (in parallel with it) shorts that part out; the circuit still solves, with a note saying so.
+
+Readings use the passive sign convention: voltage is \(v_a - v_b\) and current is positive from \(a\) through the part to \(b\), shown on screen by the + / − marks and the arrow on the lead at \(a\). Batteries are the exception, so an extra battery reads like the main one: its current is counted out of its + end (the arrow points out of it), and its current and power are positive while it gives energy. In a current law its current therefore enters the + node.
 
 Ground-node rows and columns are omitted rather than inserted as zero equations.
 
@@ -43,7 +53,7 @@ It builds a fundamental cycle basis on the component multigraph and reports one 
 \sum_{e\in\mathcal{C}} s_{\mathcal{C},e} v_e(t)=0.
 \]
 
-Parallel edges are preserved, so a two-edge loop is represented correctly. Every equation shows its symbolic form, signed numeric substitution at the selected time, and the computed residual. The differential view prints the R/C/L constitutive equations and the exact MNA descriptor matrices.
+Parallel edges are preserved, so a two-edge loop is represented correctly. Every equation shows its symbolic form, signed numeric substitution at the selected time, and the computed residual. The differential view prints each part's constitutive equation and the exact MNA descriptor matrices.
 
 ## Time integration
 

@@ -2,7 +2,7 @@
 
 # CircuitCanvas
 
-**Build an electric circuit by clicking, and watch it work.** Add resistors, capacitors, and inductors to a battery loop. CircuitCanvas solves the circuit instantly and shows the voltage and current in every part, how they change over time, and the Kirchhoff equations behind them.
+**Build an electric circuit by clicking, and watch it work.** Add resistors, lamps, capacitors, inductors, extra batteries, switches, ammeters and voltmeters to a battery loop. CircuitCanvas solves the circuit instantly and shows the voltage and current in every part, how they change over time, and the Kirchhoff equations behind them.
 
 ![CircuitCanvas showing an RLC circuit ringing: the circuit with live voltage and current readings, voltage and current graphs over time, and the Kirchhoff loop law outlined on the canvas](docs/images/circuitcanvas-main.png)
 
@@ -43,7 +43,11 @@ The application does not call an external circuit simulator. Its Python solver a
 - Explicit terminal wiring with junctions and non-connecting wire crossings
 - Clean horizontal, vertical, or 45° wire routing—never arbitrary-angle segments
 - Movable components, 90° rotation, route-constrained junctions, and editable wire bends
-- Repeated addition of any practical number of R, C, and L components
+- Repeated addition of any practical number of parts: resistors, lamps that glow with their power, capacitors, inductors, extra batteries, switches, and ideal ammeters and voltmeters
+- Meters that behave like the ideal ones in a textbook, with plain-language messages when one is connected the wrong way (an ammeter across a battery or across a part, a voltmeter in series)
+- Extra batteries that add to the main one, or work against it after **Reverse + and −**; every battery reads positive current and power while it gives energy
+- Switches that open and close with a double-click; an open switch shows zero current and the whole voltage across its gap
+- A + and − by every part and an arrow on one lead, so the sign of each reading is never a guess
 - Engineering-style value entry (`4.7k`, `10u`, `4k7`, `2.2 MΩ`) and logarithmic sliders
 - An automatic time span of about five time constants, so slow and fast circuits both show their charge or decay; a circuit that rings for a long time gets a shorter span that keeps its oscillation visible (or type your own span)
 - Live voltage and current labels next to every component
@@ -55,7 +59,7 @@ The application does not call an external circuit simulator. Its Python solver a
 - Independent voltage and current axes with a shared time cursor
 - Data table for time, voltage, current, power, and stored energy
 - Circuit totals for source current, source power, and reactive energy
-- Versioned JSON save/load plus CSV and PNG export, with an unsaved-changes prompt
+- Versioned JSON save/load plus CSV and PNG export, with an unsaved-changes prompt, recent files, and an autosave that offers unsaved work back after a crash
 - Undo/redo (a whole slider drag or voltage edit is one step) and revision-safe background calculation
 - Specific diagnostics for open, floating, singular, and non-finite circuits
 - Built-in examples, a quick start guide, a shortcut reference, and tooltips on every control and canvas item
@@ -64,7 +68,7 @@ The application does not call an external circuit simulator. Its Python solver a
 ## Build a circuit: the full guide
 
 1. The canvas opens with a battery, a complete construction loop, and a "Start here" card. The wire-only loop is intentionally marked as a short circuit until you insert a component.
-2. Click **Resistor**, **Capacitor**, or **Inductor** to insert it **in series** on a clear stretch of wire (the loop widens by itself when there is no room left), or drag it onto the exact wire you want. The palette stays visible while you edit.
+2. Click a part (**Resistor**, **Lamp**, **Capacitor**, **Inductor**, **Battery**, **Switch**, **Ammeter** or **Voltmeter**) to insert it **in series** on a clear stretch of wire (the loop widens by itself when there is no room left), or drag it onto the exact wire you want. The palette stays visible while you edit.
 3. Double-click a component (or select it) to edit it in the **Details** panel on the right, which also shows its voltage, current, power, and stored energy at the chosen moment. Type values such as `4.7k`, `10u`, `4k7`, or `2.2 MΩ`, or drag the logarithmic slider. Double-click the battery to change its voltage. With nothing selected, the panel shows the whole circuit.
 4. Choose **Parallel copy** (or right-click → **Add parallel copy**) to create a fully wired parallel branch beside the selected component, or drop a component on empty canvas and connect it manually.
 5. Drag from a terminal dot towards another dot or a wire: the wire follows the pointer with clean right-angle bends and snaps on when it gets close, and the target turns green. Ending on a wire creates a real electrical junction; a visual crossing without a junction dot remains disconnected. Releasing in empty space adds nothing, and Esc cancels.
@@ -86,7 +90,7 @@ The solver forms the Modified Nodal Analysis equation
 Gx(t)+C\dot{x}(t)=b(t),
 \]
 
-where the state contains non-ground node voltages and auxiliary currents for the ideal source and inductors. The battery is a step input at \(t=0\), capacitor voltage begins at zero, and inductor current begins at zero.
+where the state contains non-ground node voltages and auxiliary currents for the batteries, inductors, ammeters and closed switches. The battery is a step input at \(t=0\), capacitor voltage begins at zero, and inductor current begins at zero.
 
 The default integrator is the implicit trapezoidal rule:
 
@@ -163,7 +167,7 @@ Running the workflow by hand from the Actions tab builds the apps as downloadabl
 
 ## Current scope
 
-Version 0.4 models one ideal DC source and arbitrary ideal-wire networks of linear R, C, and L components. It intentionally does not claim support for diodes, transistors, dependent or multiple sources, wire resistance, or frequency-domain analysis.
+CircuitCanvas models ideal DC batteries (switched on together at \(t = 0\)) and arbitrary ideal-wire networks of linear resistors, lamps, capacitors and inductors, with ideal ammeters, voltmeters and switches. Batteries have no internal resistance, a lamp's resistance does not change as it heats, and a switch is set before the circuit is solved (it does not flip part-way through). It intentionally does not claim support for diodes, transistors, dependent sources, wire resistance, or frequency-domain analysis.
 
 Current inside a zero-resistance wire loop is not physically unique. CircuitCanvas therefore displays the deterministic minimum-norm wire-flow solution that satisfies every terminal injection and KCL constraint; component currents and all electrical results still come directly from MNA.
 

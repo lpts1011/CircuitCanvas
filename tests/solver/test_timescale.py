@@ -127,3 +127,19 @@ def test_slow_mode_beside_a_much_faster_one_still_sets_the_span() -> None:
     )
 
     assert estimate_time_span(system) == pytest.approx(5000.0)
+
+
+def test_the_estimate_says_when_ringing_shortened_the_span() -> None:
+    from circuitcanvas.domain.components import Capacitor, Inductor, Resistor
+    from circuitcanvas.solver.timescale import time_span_estimate
+
+    ringing = Circuit.new(10.0)
+    ringing.add_component(Resistor("R1", "n_pos", "n1", 0.01))
+    ringing.add_component(Inductor("L1", "n1", "n2", 0.1))
+    ringing.add_component(Capacitor("C1", "n2", "n_neg", 1e-6))
+    damped = Circuit.new(10.0)
+    damped.add_component(Resistor("R1", "n_pos", "n1", 100.0))
+    damped.add_component(Capacitor("C1", "n1", "n_neg", 1e-6))
+
+    assert time_span_estimate(assemble(ringing.snapshot()))[1] is True
+    assert time_span_estimate(assemble(damped.snapshot()))[1] is False

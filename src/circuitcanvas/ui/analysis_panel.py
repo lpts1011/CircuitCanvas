@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 from circuitcanvas.solver.results import BranchResult
 
 from .formatting import format_si, parse_quantity
-from .theme import BORDER, CURRENT, DANGER, TEXT_MUTED, TEXT_SECONDARY, VOLTAGE
+from .theme import BORDER, CURRENT, DANGER, INFO_TEXT, TEXT_MUTED, TEXT_SECONDARY, VOLTAGE
 
 _INVALID_INDEX = QModelIndex()
 
@@ -106,9 +106,12 @@ def _styled_plot(plot: pg.PlotItem, label: str, units: str, color: str) -> None:
     plot.setMenuEnabled(False)
     plot.hideButtons()
     plot.setMouseEnabled(x=False, y=False)
-    # The name sits above the plot; the rotated axis label carries only the unit
-    # (with its prefix, e.g. mA), so short plots never overlap their labels.
-    plot.setTitle(label, color=color, size="9pt", bold=True, justify="left")
+    # The name floats in the plot's top-left corner instead of taking a row of its
+    # own: on a small screen every pixel of height goes to the curve and its axis
+    # labels. The rotated axis label carries only the unit (with its prefix, e.g. mA).
+    name = pg.LabelItem(label, color=color, size="9pt", bold=True)
+    name.setParentItem(plot.getViewBox())
+    name.anchor(itemPos=(0, 0), parentPos=(0, 0), offset=(4, -2))
     plot.setLabel("left", units=units, color=color)
     for side in ("left", "bottom"):
         axis = plot.getAxis(side)
@@ -129,8 +132,9 @@ def _show_zero(plot: pg.PlotItem, values: np.ndarray) -> None:
     high = max(0.0, float(np.max(values))) if len(values) else 1.0
     if high - low <= 0.0:
         low, high = low - 1.0, high + 1.0
-    margin = 0.2 * (high - low)
-    plot.setYRange(low - margin, high + margin, padding=0.0)
+    span = high - low
+    # More room above, where the plot's name sits.
+    plot.setYRange(low - 0.2 * span, high + 0.5 * span, padding=0.0)
 
 
 class AnalysisPanel(QWidget):
@@ -204,7 +208,21 @@ class AnalysisPanel(QWidget):
         header.addWidget(self.span_edit)
         header.addWidget(self.span_auto)
         layout.addLayout(header)
-        layout.addWidget(self.metrics)
+        metrics_row = QHBoxLayout()
+        metrics_row.setSpacing(8)
+        metrics_row.addWidget(self.metrics, 1)
+        # Shown when Auto shortened the span: the end of the graph is not the end
+        # of the story.
+        self.span_note = QLabel("Span shortened to show the ringing")
+        self.span_note.setStyleSheet(f"color:{INFO_TEXT};font-size:11px")
+        self.span_note.setToolTip(
+            "This circuit rings for a long time. To keep each swing visible, Auto\n"
+            "simulates only the start of it, so it has not settled by the end.\n"
+            "Type a longer time span to watch the oscillation die away."
+        )
+        self.span_note.hide()
+        metrics_row.addWidget(self.span_note)
+        layout.addLayout(metrics_row)
 
         self.body = QStackedWidget()
         self.placeholder = QLabel()
@@ -350,8 +368,9 @@ class AnalysisPanel(QWidget):
 
     # ----- Time span ----------------------------------------------------------------
 
-    def show_time_span(self, seconds: float, *, auto: bool) -> None:
+    def show_time_span(self, seconds: float, *, auto: bool, shortened: bool = False) -> None:
         """Display the span used by the latest simulation without emitting requests."""
+        self.span_note.setVisible(auto and shortened)
         self._span_seconds = seconds
         self._span_auto = auto
         self.span_edit.setText(format_si(seconds, "s", digits=3))

@@ -2,7 +2,49 @@
 
 ## Unreleased
 
+### Added
+
+- New parts for the classroom: a **lamp** that glows with the power it takes, extra
+  **batteries** (added with their + end on round the loop, so they add up), an ideal
+  **ammeter** and **voltmeter**, and a **switch** you open or close with a double-click.
+  An open switch, or a voltmeter in series, still solves and says why no current flows;
+  an ammeter across a battery, or two batteries side by side, is explained as a short.
+- Every part shows a blue + and − by its ends and an orange arrow on one lead, so the
+  sign of its voltage and current is clear; the tooltip and help explain the convention.
+- **Open Recent** in the File menu, and an **autosave** every 30 seconds that offers
+  unsaved work back if the app closes before you save.
+- When Auto shortens the time span to keep a ringing circuit's oscillation visible, a
+  note beside the graph numbers says so.
+- **Reverse + and −** for an extra battery (Details panel or right-click), so it can
+  work against the main battery. Rotating only turns the picture.
+- Four new examples: lamps in series and parallel, measuring with meters, an open
+  switch, and two batteries in series.
+- An ammeter connected across a part (the way a voltmeter goes) gets a note saying it
+  shorts that part out and should go in series.
+- Two closed switches (or ammeters) side by side now work, sharing the current,
+  instead of being rejected.
+
 ### Fixed
+
+- The autosave could delete the unsaved work it was offering back if the recovery
+  question stayed open for 30 seconds. Autosave now waits for the answer; choosing
+  Discard forgets the copy; a second copy of the app keeps no autosave of its own, so
+  two windows never overwrite one copy; and the recent-files list is saved atomically.
+  A file double-clicked while recovery is offered still opens afterwards.
+- A branch behind an open switch with a voltmeter in it no longer stops the whole
+  circuit from solving; it reads 0 V and 0 A, like a real dead branch. A voltmeter whose
+  other end touches nothing no longer shows the battery voltage.
+- Extra batteries now read like the main battery: current out of the + end, positive
+  current and power while giving energy (and the arrow on the card says so). The CSV
+  export's battery columns follow the same convention, as `battery_current_a` and
+  `battery_power_w`.
+- "Recalculating…" now also clears Kirchhoff's laws, the time slider and the banner;
+  moving, rotating or rerouting no longer blanks the readings, since nothing changed
+  electrically.
+- Files with the new parts are saved as schema version 3, so CircuitCanvas 0.4 reports
+  them as needing a newer version rather than as malformed; other files stay version 2.
+- The voltmeter's and ammeter's note in the Details panel is no longer cut off, and the
+  Parallel / Rotate / Delete buttons fit a narrow panel.
 
 - A part dropped on a wire's end (beside the battery, at a corner or a junction) now sits
   where it fits whole, with bare wire on both sides, instead of covering the battery or
