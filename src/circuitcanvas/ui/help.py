@@ -61,14 +61,21 @@ QUICK_START_HTML = (
 <h3>Lamps, batteries, meters and switches</h3>
 <ul>
   <li>A <b>lamp</b> is a resistor that glows brighter the more power it takes (fully at
-  12 W). Two lamps in series share the battery and shine less.</li>
+  12 W). Two lamps in series share the battery and shine less. Its resistance stays
+  the same however hot it gets, which a real filament's does not.</li>
   <li>An extra <b>battery</b> goes in with its + end (the long plate) facing on round the
-  loop, so it adds to the main battery. Rotate it twice to turn it against it.</li>
+  loop, so it adds to the main battery. Click <b>Reverse + and −</b> (or right-click
+  it) to turn it against the main battery. Batteries here are ideal: no internal
+  resistance, so their voltage never sags.</li>
   <li>An <b>ammeter</b> has no resistance and shows only current: put it in series. A
   <b>voltmeter</b> lets no current through and shows only voltage: connect it across a
-  part. Put the wrong way round, you get a message saying why.</li>
+  part. An ammeter across a battery or across a part, or a voltmeter in series, gets
+  a message saying what happens and why. Like real meters, a voltmeter across a part
+  that no current reaches reads 0 V.</li>
   <li>Double-click a <b>switch</b> to open or close it. Closed it is a wire, open it is a
-  gap; the circuit is worked out again from the moment the battery is connected.</li>
+  gap; the circuit is worked out again from the moment the battery is connected, so
+  a capacitor does not keep its charge from before. Two closed switches side by side
+  share the current equally.</li>
 </ul>
 
 <h3>Understanding what you see</h3>
@@ -76,7 +83,9 @@ QUICK_START_HTML = (
   <li><b>Signs</b>: every part has a small blue <b>+</b> and <b>−</b> by its ends and an
   orange arrow on one lead. Its voltage is the + end minus the − end, and its current
   is positive when it flows the way the arrow points. A negative reading just means
-  the other way round.</li>
+  the other way round. Batteries are the exception, so they read like the main
+  battery: a battery's arrow points out of its + end, and its current and power are
+  positive while it gives energy.</li>
   <li><b>Time span</b>: <i>Auto</i> simulates long enough for capacitors to charge and
   inductor currents to settle (about five time constants). A circuit that rings for
   a long time gets a shorter span, so the oscillation stays visible; it may not have

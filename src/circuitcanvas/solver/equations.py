@@ -56,6 +56,9 @@ class _Edge:
     #: False for a voltmeter or open switch: it belongs in loops, but no current
     #: law needs a term that is always zero.
     conducts: bool = True
+    #: True for an extra battery, whose current is counted out of its + end (a),
+    #: so in a current law it enters node a rather than leaving it.
+    out_of_a: bool = False
 
 
 def _signed_expression(terms: list[tuple[int, str]]) -> str:
@@ -111,6 +114,7 @@ def _edges(snapshot: CircuitSnapshot, result: SimulationResult, index: int) -> l
                 algebraic_value(branch.voltage),
                 current,
                 conducts(component),
+                isinstance(component, Battery),
             )
         )
     return edges
@@ -127,10 +131,11 @@ def _kcl_lines(snapshot: CircuitSnapshot, edges: list[_Edge]) -> tuple[EquationL
     for number, node in enumerate(nodes, start=1):
         signed_edges: list[tuple[int, _Edge]] = []
         for edge in edges:
+            flip = -1 if edge.out_of_a else 1
             if edge.node_a == node:
-                signed_edges.append((1, edge))
+                signed_edges.append((flip, edge))
             elif edge.node_b == node:
-                signed_edges.append((-1, edge))
+                signed_edges.append((-flip, edge))
         residual = sum(sign * edge.current for sign, edge in signed_edges)
         terms = [(sign, f"I_{edge.id}") for sign, edge in signed_edges]
         values = [(sign, edge.current) for sign, edge in signed_edges]

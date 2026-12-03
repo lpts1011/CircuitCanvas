@@ -626,7 +626,7 @@ class CircuitCommandStack:
 
         A battery is turned round so its + end faces where the wire goes. Wires run
         on from the main battery's + end as a loop is built, so the new battery then
-        adds to it instead of working against it (rotate it twice to reverse it).
+        adds to it instead of working against it (``reverse_component`` turns it).
         """
         first: Literal["a", "b"] = "a"
         second: Literal["a", "b"] = "b"
@@ -739,6 +739,34 @@ class CircuitCommandStack:
             component = self.circuit.components[component_id]
             current = self.circuit.rotations.get(component_id, component.rotation)
             self.circuit.rotations[component_id] = (current + 90) % 360
+            self.circuit.touch()
+
+        self._execute(operation)
+
+    def reverse_component(self, component_id: str) -> None:
+        """Turn a part round end for end: its wires swap terminals, so a battery
+        that helped the main battery now works against it (and back again).
+
+        Rotating only changes the drawing; the wires stay on the same terminals.
+        """
+
+        def operation() -> None:
+            component = self.circuit.components[component_id]
+            swap: dict[EndpointRef, EndpointRef] = {
+                TerminalRef(component_id, "a"): TerminalRef(component_id, "b"),
+                TerminalRef(component_id, "b"): TerminalRef(component_id, "a"),
+            }
+            for wire_id, wire in list(self.circuit.wires.items()):
+                start = swap.get(wire.start, wire.start)
+                end = swap.get(wire.end, wire.end)
+                if (start, end) != (wire.start, wire.end):
+                    self.circuit.wires[wire_id] = replace(wire, start=start, end=end)
+            if not self.circuit.wires:
+                self.circuit.replace_component(
+                    component.with_endpoints(component.node_b, component.node_a)
+                )
+            current = self.circuit.rotations.get(component_id, component.rotation)
+            self.circuit.rotations[component_id] = (current + 180) % 360
             self.circuit.touch()
 
         self._execute(operation)

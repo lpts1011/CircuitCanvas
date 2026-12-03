@@ -118,8 +118,8 @@ def _describe_source_loop(component_ids: tuple[str, ...]) -> str:
             "so the ideal batteries fight each other. Put a resistor or lamp between them."
         )
     return (
-        f"{_names(component_ids)} form a loop with no resistance in it, so the current "
-        "around it can't be worked out. Remove one of them, or add a part to the loop."
+        f"{_names(component_ids)} form a loop with no resistance in it around a battery: "
+        "a short circuit. Remove one of them, or add a part to the loop."
     )
 
 
@@ -144,3 +144,14 @@ def describe_open_switches(open_switches: tuple[str, ...]) -> str:
     one = len(open_switches) == 1
     verb, pronoun = ("is", "it") if one else ("are", "them")
     return f"{_names(open_switches)} {verb} open: no current flows through {pronoun}."
+
+
+def describe_bypassing_ammeters(ammeters: tuple[str, ...], shorted: tuple[str, ...]) -> str:
+    """Explain an ammeter connected across a part, the way a voltmeter would go."""
+    one = len(ammeters) == 1
+    return (
+        f"{_names(ammeters)} {'is' if one else 'are'} connected across {_names(shorted)}. "
+        f"An ammeter has no resistance, so the current goes through {'it' if one else 'them'} "
+        f"instead and {_names(shorted)} {'gets' if len(shorted) == 1 else 'get'} none. "
+        "Connect an ammeter in series, in the path of the current."
+    )

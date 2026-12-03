@@ -8,12 +8,20 @@ import numpy as np
 from scipy.linalg import LinAlgError, lu_factor, lu_solve  # type: ignore[import-untyped]
 
 from circuitcanvas.domain.circuit import CircuitSnapshot, SimulationSettings
-from circuitcanvas.domain.components import Capacitor, Inductor, Lamp, Resistor
+from circuitcanvas.domain.components import (
+    Battery,
+    Capacitor,
+    Inductor,
+    Lamp,
+    Resistor,
+    Switch,
+    Voltmeter,
+)
 
 from .mna import MNASystem, assemble
 from .results import BranchResult, SimulationResult
 from .timescale import time_span_estimate
-from .validation import validate
+from .validation import conducting_networks, has_wire_loop, validate
 
 
 class CircuitSimulationError(RuntimeError):
@@ -25,6 +33,90 @@ def _node_voltage(system: MNASystem, state: np.ndarray, node: str) -> np.ndarray
     if index is None:
         return np.zeros(state.shape[0], dtype=float)
     return state[:, index]
+
+
+def unpowered_voltages(
+    snapshot: CircuitSnapshot, system: MNASystem, known: dict[str, np.ndarray]
+) -> dict[str, np.ndarray]:
+    """Voltages of branches joined to the circuit only by voltmeters or open switches.
+
+    No current reaches such a branch, so all of it sits at one voltage, which the
+    ideal equations leave open. Real meters settle it: a voltmeter has a very
+    high but finite resistance and an open switch a higher one still, so the
+    branch takes the voltage it is joined to through voltmeters (the average, if
+    several), else through open switches. A voltmeter then reads 0 V across a
+    dead branch, as a real one does.
+    """
+    networks = conducting_networks(snapshot)
+    powered = networks.find(snapshot.source.node_a)
+    samples = len(next(iter(known.values())))
+    nodes = set(snapshot.nodes)
+    for component in snapshot.components:
+        nodes.update((component.node_a, component.node_b))
+    groups: dict[str, list[str]] = {}
+    for node in nodes:
+        root = networks.find(node)
+        if root != powered:
+            groups.setdefault(root, []).append(node)
+    if not groups:
+        return {}
+
+    def links(kinds: tuple[type, ...]) -> list[tuple[str, str]]:
+        return [
+            (component.node_a, component.node_b)
+            for component in snapshot.components
+            if isinstance(component, kinds)
+            and (not isinstance(component, Switch) or not component.closed)
+        ]
+
+    solved: dict[str, np.ndarray] = {}
+
+    def value(node: str) -> np.ndarray | None:
+        root = networks.find(node)
+        if root == powered:
+            return known.get(node, np.zeros(samples))
+        return solved.get(root)
+
+    for kinds in ((Voltmeter,), (Voltmeter, Switch)):
+        edges = links(kinds)
+        while True:
+            unknown = sorted(root for root in groups if root not in solved)
+            index = {root: row for row, root in enumerate(unknown)}
+            matrix = np.zeros((len(unknown), len(unknown)))
+            rhs = np.zeros((len(unknown), samples))
+            anchored: set[str] = set()
+            for node_a, node_b in edges:
+                for here, there in ((node_a, node_b), (node_b, node_a)):
+                    row = index.get(networks.find(here))
+                    if row is None or networks.find(here) == networks.find(there):
+                        continue
+                    matrix[row, row] += 1.0
+                    other = index.get(networks.find(there))
+                    if other is None:
+                        fixed = value(there)
+                        assert fixed is not None
+                        rhs[row] += fixed
+                        anchored.add(unknown[row])
+                    else:
+                        matrix[row, other] -= 1.0
+            # Solve only the groups that some path of links ties to a known voltage.
+            reach = set(anchored)
+            frontier = list(anchored)
+            while frontier:
+                row = index[frontier.pop()]
+                for column in np.flatnonzero(matrix[row]):
+                    root = unknown[int(column)]
+                    if root not in reach:
+                        reach.add(root)
+                        frontier.append(root)
+            if not reach:
+                break
+            rows = [index[root] for root in sorted(reach)]
+            voltages = np.linalg.solve(matrix[np.ix_(rows, rows)], rhs[rows])
+            for row, root in zip(rows, sorted(reach), strict=True):
+                solved[root] = voltages[rows.index(row)]
+    zero = np.zeros(samples)
+    return {node: solved.get(root, zero) for root, members in groups.items() for node in members}
 
 
 def resolve_settings(settings: SimulationSettings, system: MNASystem) -> SimulationSettings:
@@ -43,8 +135,22 @@ def _resolve(settings: SimulationSettings, system: MNASystem) -> tuple[Simulatio
     return replace(settings, duration=span), shortened
 
 
+class _Factor:
+    """Solves ``lhs x = b``: by LU, or by the least-norm answer when a loop of
+    switches or ammeters leaves the share of current between them open."""
+
+    def __init__(self, lhs: np.ndarray, *, least_norm: bool) -> None:
+        self._inverse = np.linalg.pinv(lhs, rcond=1e-12) if least_norm else None
+        self._lu = None if least_norm else lu_factor(lhs)
+
+    def solve(self, rhs: np.ndarray) -> np.ndarray:
+        if self._inverse is not None:
+            return np.asarray(self._inverse @ rhs, dtype=float)
+        return np.asarray(lu_solve(self._lu, rhs), dtype=float)
+
+
 def _solve_state(
-    settings: SimulationSettings, system: MNASystem
+    settings: SimulationSettings, system: MNASystem, *, least_norm: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     time = np.linspace(0.0, settings.duration, settings.samples, dtype=float)
     dt = float(time[1] - time[0])
@@ -57,9 +163,9 @@ def _solve_state(
         if settings.method == "backward-euler":
             lhs = system.g + system.c / dt
             history = system.c / dt
-            factor = lu_factor(lhs)
+            factor = _Factor(lhs, least_norm=least_norm)
             for index in range(1, settings.samples):
-                state[index] = lu_solve(factor, history @ state[index - 1] + b_on)
+                state[index] = factor.solve(history @ state[index - 1] + b_on)
                 equation = (
                     system.g @ state[index]
                     + system.c @ ((state[index] - state[index - 1]) / dt)
@@ -69,20 +175,17 @@ def _solve_state(
         else:
             lhs = system.g + 2.0 * system.c / dt
             history = 2.0 * system.c / dt - system.g
-            factor = lu_factor(lhs)
+            factor = _Factor(lhs, least_norm=least_norm)
             for index in range(1, settings.samples):
                 previous_b = b_off if index == 1 else b_on
-                state[index] = lu_solve(
-                    factor,
-                    history @ state[index - 1] + previous_b + b_on,
-                )
+                state[index] = factor.solve(history @ state[index - 1] + previous_b + b_on)
                 equation = (
                     system.g @ ((state[index] + state[index - 1]) / 2.0)
                     + system.c @ ((state[index] - state[index - 1]) / dt)
                     - (previous_b + b_on) / 2.0
                 )
                 residual[index] = np.linalg.norm(equation, ord=np.inf)
-    except (LinAlgError, ValueError) as exc:
+    except (LinAlgError, ValueError, np.linalg.LinAlgError) as exc:
         raise CircuitSimulationError(
             "The circuit equations are singular. Check for floating nodes or ideal loops."
         ) from exc
@@ -101,9 +204,10 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
 
     system = assemble(snapshot)
     settings, shortened = _resolve(snapshot.settings, system)
-    time, state, residual = _solve_state(settings, system)
+    time, state, residual = _solve_state(settings, system, least_norm=has_wire_loop(snapshot))
     dt = float(time[1] - time[0])
     node_voltages = {node: _node_voltage(system, state, node) for node in snapshot.nodes}
+    node_voltages.update(unpowered_voltages(snapshot, system, node_voltages))
     branches: dict[str, BranchResult] = {}
 
     for component in snapshot.components:
@@ -119,6 +223,10 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
             current = state[:, system.component_aux_indices[component.id]].copy()
             if isinstance(component, Inductor):
                 energy = 0.5 * component.inductance * current**2
+            elif isinstance(component, Battery):
+                # Like the main battery: current counted out of its + end, so a
+                # battery giving energy shows positive current and power.
+                current = -current
         else:
             # A voltmeter, an open switch, or a bypassed ammeter: no current.
             current = np.zeros_like(voltage)

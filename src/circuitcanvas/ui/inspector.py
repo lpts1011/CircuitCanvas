@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -17,7 +18,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from circuitcanvas.domain.components import KINDS_WITH_VALUE, Component, ComponentKind, Switch
+from circuitcanvas.domain.components import (
+    KINDS_WITH_VALUE,
+    Battery,
+    Component,
+    ComponentKind,
+    Switch,
+)
 
 from .formatting import BASE_UNITS, format_component_value, format_si, parse_quantity
 
@@ -55,6 +62,31 @@ _TYPED_LIMITS = {
 }
 
 
+class WrappingLabel(QLabel):
+    """A word-wrapped label that asks for the height its text needs at its width.
+
+    Inside a panel that is only as tall as its contents, a plain wrapped QLabel is
+    given the height of its unwrapped hint and its last lines are cut off.
+    """
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setWordWrap(True)
+
+    def _fit(self) -> None:
+        needed = self.heightForWidth(self.width()) if self.text() else 0
+        if needed > 0 and needed != self.minimumHeight():
+            self.setMinimumHeight(needed)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._fit()
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self._fit()
+
+
 class ComponentInspector(QWidget):
     value_changed = Signal(str, float)
     # Slider moves carry a session number; equal numbers belong to one gesture
@@ -62,6 +94,7 @@ class ComponentInspector(QWidget):
     value_adjusted = Signal(str, float, int)
     delete_requested = Signal(str)
     rotate_requested = Signal(str)
+    reverse_requested = Signal(str)
     parallel_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -97,8 +130,13 @@ class ComponentInspector(QWidget):
         self.switch_button.setToolTip("Flip the switch (or double-click it on the canvas)")
         self.switch_button.clicked.connect(self._toggle_switch)
         outer_layout.addWidget(self.switch_button)
-        self.note_label = QLabel("")
-        self.note_label.setWordWrap(True)
+        self.reverse_button = QPushButton("Reverse + and −")
+        self.reverse_button.setToolTip(
+            "Turn the battery round, so it works against the other battery (or with it again)"
+        )
+        self.reverse_button.clicked.connect(self._reverse)
+        outer_layout.addWidget(self.reverse_button)
+        self.note_label = WrappingLabel("")
         self.note_label.setStyleSheet("color:#64748b;font-size:11px")
         outer_layout.addWidget(self.note_label)
 
@@ -169,6 +207,7 @@ class ComponentInspector(QWidget):
         has_value = component.kind in KINDS_WITH_VALUE
         self.value_box.setVisible(has_value)
         self.switch_button.setVisible(isinstance(component, Switch))
+        self.reverse_button.setVisible(isinstance(component, Battery))
         if isinstance(component, Switch):
             self.switch_button.setText(
                 "Open the switch" if component.closed else "Close the switch"
@@ -209,6 +248,10 @@ class ComponentInspector(QWidget):
         if self.component is not None:
             self.value_edit.setFocus(Qt.FocusReason.OtherFocusReason)
             self.value_edit.selectAll()
+
+    def _reverse(self) -> None:
+        if self.component is not None:
+            self.reverse_requested.emit(self.component.id)
 
     def _toggle_switch(self) -> None:
         if isinstance(self.component, Switch):

@@ -3,12 +3,14 @@
 Everything lives in one folder: ``state.json`` (the recent files and what the
 autosave belongs to) and ``autosave.circuitcanvas`` (the unsaved circuit). A
 store made without a folder keeps its list in memory and never writes, which is
-what tests and throwaway windows use.
+what tests and throwaway windows use. A second copy of the app running at the
+same time gets a store without autosave, so the two never overwrite one copy.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,8 +34,9 @@ class Recovery:
 
 
 class SessionStore:
-    def __init__(self, directory: Path | None = None) -> None:
+    def __init__(self, directory: Path | None = None, *, autosave: bool = True) -> None:
         self.directory = directory
+        self.autosave_enabled = autosave
         self._recent: list[Path] = []
         self._autosave_source: Path | None = None
         self._autosave_name = "Untitled"
@@ -68,9 +71,13 @@ class SessionStore:
             else str(self._autosave_source),
             "autosave_name": self._autosave_name,
         }
+        target = self.directory / STATE_NAME
+        temporary = target.with_suffix(".json.tmp")
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
-            (self.directory / STATE_NAME).write_text(json.dumps(data, indent=2), encoding="utf-8")
+            temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            # Swap in whole, so a crash mid-write leaves the old list, not half a file.
+            os.replace(temporary, target)
         except OSError:
             pass  # Remembering recent files is a convenience; never fail an edit over it.
 
@@ -93,7 +100,9 @@ class SessionStore:
 
     @property
     def autosave_path(self) -> Path | None:
-        return None if self.directory is None else self.directory / AUTOSAVE_NAME
+        if self.directory is None or not self.autosave_enabled:
+            return None
+        return self.directory / AUTOSAVE_NAME
 
     def write_autosave(self, circuit: Circuit, source: Path | None, name: str) -> bool:
         """Keep a copy of unsaved work. Returns whether it was written."""

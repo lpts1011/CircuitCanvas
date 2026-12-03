@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from circuitcanvas.domain.components import Component, Lamp, Switch
+from circuitcanvas.domain.components import Battery, Component, Lamp, Switch
 from circuitcanvas.domain.wiring import TerminalRef
 
 from .formatting import format_component_value, format_si
@@ -209,11 +209,20 @@ class ComponentItem(QGraphicsObject):
             action = "click to see its reading"
         else:
             action = "double-click to edit the value"
+        if isinstance(component, Battery):
+            signs = (
+                "Signs: its voltage is the + end minus the − end, and its current is\n"
+                "positive when it flows out of the + end (the small orange arrow), as\n"
+                "for the main battery: positive power means it is giving energy."
+            )
+        else:
+            signs = (
+                "Signs: its voltage is the + end minus the − end, and its current is\n"
+                "positive when it flows the way the small orange arrow points."
+            )
         self.setToolTip(
             f"{KIND_NAMES[component.kind.value]} {component.id}: drag to move · {action} · "
-            "right-click for more\n\n"
-            "Signs: its voltage is the + end minus the − end, and its current is\n"
-            "positive when it flows the way the small orange arrow points."
+            "right-click for more\n\n" + signs
         )
 
     @property
@@ -321,7 +330,12 @@ class ComponentItem(QGraphicsObject):
         painter.save()
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(CURRENT))
-        painter.drawPolygon(QPolygonF([QPointF(-66, 0), QPointF(-75, -5), QPointF(-75, 5)]))
+        if isinstance(self.component, Battery):
+            # A battery's current is counted out of its + end, like the main battery.
+            arrow = [QPointF(-77, 0), QPointF(-68, -5), QPointF(-68, 5)]
+        else:
+            arrow = [QPointF(-66, 0), QPointF(-75, -5), QPointF(-75, 5)]
+        painter.drawPolygon(QPolygonF(arrow))
         painter.restore()
 
     def _paint_polarity(self, painter: QPainter) -> None:

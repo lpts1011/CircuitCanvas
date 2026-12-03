@@ -6,7 +6,17 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 
 from circuitcanvas.domain.circuit import CircuitSnapshot
-from circuitcanvas.domain.components import Battery, Component, conducts, is_source_like
+from circuitcanvas.domain.components import (
+    Ammeter,
+    Battery,
+    Capacitor,
+    Component,
+    Inductor,
+    Lamp,
+    Resistor,
+    conducts,
+    is_source_like,
+)
 from circuitcanvas.domain.wiring import JunctionRef, TerminalRef
 
 
@@ -103,13 +113,16 @@ def validate(snapshot: CircuitSnapshot) -> tuple[Diagnostic, ...]:
             ),
         )
 
-    # A loop held open by a switch or voltmeter still solves (no current flows), so
-    # what hangs off the battery's − end through parts that conduct is not floating.
-    grounded = reachable | _reachable(snapshot, snapshot.components, start=snapshot.source.node_b)
+    # A loop held open by a switch or voltmeter still solves (no current flows), and
+    # so does a branch hanging off the circuit only through them: with nothing
+    # driving it, the branch simply sits at the voltage the meter sees.
+    networks = conducting_networks(snapshot)
+    attached = _attached_networks(snapshot, networks)
     floating = tuple(
         component.id
         for component in snapshot.components
-        if component.node_a not in grounded and component.node_b not in grounded
+        if networks.find(component.node_a) not in attached
+        and networks.find(component.node_b) not in attached
     )
     if floating:
         return (
@@ -119,7 +132,112 @@ def validate(snapshot: CircuitSnapshot) -> tuple[Diagnostic, ...]:
                 floating,
             ),
         )
+    grounded = networks.find(snapshot.source.node_a)
+    powered_elsewhere = tuple(
+        component.id
+        for component in snapshot.components
+        if isinstance(component, Battery) and networks.find(component.node_a) != grounded
+    )
+    if powered_elsewhere:
+        # A second battery cut off from the main circuit by an open switch or a
+        # voltmeter drives a circuit of its own, which nothing ties to the first.
+        return (
+            Diagnostic(
+                "floating-subcircuit",
+                "A battery is cut off from the main battery.",
+                powered_elsewhere,
+            ),
+        )
     return ()
+
+
+class Networks:
+    """Nodes joined by parts that conduct (the main battery included), as union-find."""
+
+    def __init__(self) -> None:
+        self._parent: dict[str, str] = {}
+
+    def find(self, node: str) -> str:
+        parent = self._parent
+        parent.setdefault(node, node)
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    def union(self, left: str, right: str) -> None:
+        root_left, root_right = self.find(left), self.find(right)
+        if root_left != root_right:
+            self._parent[root_right] = root_left
+
+
+def conducting_networks(snapshot: CircuitSnapshot) -> Networks:
+    networks = Networks()
+    networks.union(snapshot.source.node_a, snapshot.source.node_b)
+    for node in snapshot.nodes:
+        networks.find(node)
+    for component in snapshot.components:
+        if conducts(component):
+            networks.union(component.node_a, component.node_b)
+        else:
+            networks.find(component.node_a)
+            networks.find(component.node_b)
+    return networks
+
+
+def _attached_networks(snapshot: CircuitSnapshot, networks: Networks) -> set[str]:
+    """The main battery's network, and every network a voltmeter or open switch ties to it."""
+    links: dict[str, set[str]] = defaultdict(set)
+    for component in snapshot.components:
+        if not conducts(component):
+            root_a, root_b = networks.find(component.node_a), networks.find(component.node_b)
+            links[root_a].add(root_b)
+            links[root_b].add(root_a)
+    attached: set[str] = set()
+    queue = deque([networks.find(snapshot.source.node_a)])
+    while queue:
+        root = queue.popleft()
+        if root in attached:
+            continue
+        attached.add(root)
+        queue.extend(links[root] - attached)
+    return attached
+
+
+def bypassing_ammeters(snapshot: CircuitSnapshot) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Ammeters connected across a part, and the parts they short out.
+
+    An ammeter has no resistance, so one placed across a resistor (the way a
+    voltmeter goes) takes all the current and leaves the resistor with none.
+    """
+    ammeters = [
+        component
+        for component in snapshot.components
+        if isinstance(component, Ammeter) and component.node_a != component.node_b
+    ]
+    if not ammeters:
+        return (), ()
+    joined = Networks()
+    for ammeter in ammeters:
+        joined.union(ammeter.node_a, ammeter.node_b)
+    shorted = tuple(
+        component.id
+        for component in snapshot.components
+        if isinstance(component, Resistor | Lamp | Capacitor | Inductor)
+        and component.node_a != component.node_b
+        and joined.find(component.node_a) == joined.find(component.node_b)
+    )
+    if not shorted:
+        return (), ()
+    shorted_roots = {
+        joined.find(component.node_a)
+        for component in snapshot.components
+        if component.id in shorted
+    }
+    culprits = tuple(
+        ammeter.id for ammeter in ammeters if joined.find(ammeter.node_a) in shorted_roots
+    )
+    return culprits, shorted
 
 
 def blocking_parts(snapshot: CircuitSnapshot) -> tuple[str, ...]:
@@ -164,11 +282,11 @@ def _reachable(
 
 
 def _source_loop(snapshot: CircuitSnapshot) -> Diagnostic | None:
-    """A loop made only of batteries, ammeters and closed switches.
+    """A loop of batteries, ammeters and closed switches with a battery in it.
 
-    Such a loop has no resistance in it: around a battery it is a short circuit,
-    and even without one the current around it is not fixed by anything. Either
-    way the ideal equations have no single answer.
+    Such a loop has no resistance in it, so around a battery it is a short circuit
+    and the ideal equations have no answer. A loop of only ammeters and closed
+    switches is fine: they are wires side by side.
     """
     parent: dict[str, str] = {}
     tree: dict[str, list[tuple[str, str]]] = defaultdict(list)
@@ -183,6 +301,9 @@ def _source_loop(snapshot: CircuitSnapshot) -> Diagnostic | None:
     edges: list[tuple[str, str, str]] = [
         (snapshot.source.id, snapshot.source.node_a, snapshot.source.node_b)
     ]
+    batteries = {snapshot.source.id} | {
+        component.id for component in snapshot.components if isinstance(component, Battery)
+    }
     for component in snapshot.components:
         if not is_source_like(component):
             continue
@@ -204,9 +325,13 @@ def _source_loop(snapshot: CircuitSnapshot) -> Diagnostic | None:
             tree[node_b].append((node_a, edge_id))
             continue
         loop = [edge_id, *_path_edges(tree, node_a, node_b)]
+        if not any(item in batteries for item in loop):
+            # Closed switches and ammeters side by side are just parallel wires:
+            # the solver shares the current between them.
+            continue
         return Diagnostic(
             "source-loop",
-            "Batteries, ammeters or closed switches form a loop with no resistance in it.",
+            "A battery is shorted by ammeters, closed switches or another battery.",
             tuple(loop),
         )
     return None
@@ -231,3 +356,20 @@ def _path_edges(tree: dict[str, list[tuple[str, str]]], start: str, goal: str) -
         node, edge_id = entry
         path.append(edge_id)
     return path
+
+
+def has_wire_loop(snapshot: CircuitSnapshot) -> bool:
+    """Whether ammeters or closed switches sit side by side (a loop of 0 V parts).
+
+    The equations then fix only the total current through them, not each share;
+    the solver picks the even split, as identical real switches would give.
+    """
+    networks = Networks()
+    for component in snapshot.components:
+        if is_source_like(component) and not isinstance(component, Battery):
+            if component.node_a == component.node_b:
+                continue
+            if networks.find(component.node_a) == networks.find(component.node_b):
+                return True
+            networks.union(component.node_a, component.node_b)
+    return False

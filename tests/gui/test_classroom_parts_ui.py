@@ -235,3 +235,119 @@ def test_opened_and_saved_files_are_listed_as_recent(qtbot, tmp_path: Path) -> N
 
     window._clear_recent()
     assert store.recent_files() == []
+
+
+# ----- Fixes from the second review ---------------------------------------------------
+
+
+def test_autosave_waits_while_the_recovery_question_is_open(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    store = SessionStore(tmp_path)
+    window = _window(qtbot, store=store, autosave_ms=60_000)
+    window.add_component("lamp")
+    window.autosave_now()
+
+    later = _window(qtbot, store=SessionStore(tmp_path), autosave_ms=20)
+    assert not later.autosave_timer.isActive()
+
+    def slow_answer(self, recovery) -> bool:
+        # The student reads the question for a while; the timer must not fire.
+        qtbot.wait(150)
+        assert self.store.pending_recovery() is not None
+        return True
+
+    monkeypatch.setattr(MainWindow, "_ask_recover", slow_answer)
+    assert later.offer_recovery()
+    assert [part.kind.value for part in later.circuit.components.values()] == ["lamp"]
+    assert later.autosave_timer.isActive()
+
+
+def test_discarding_changes_forgets_the_autosave(qtbot, tmp_path: Path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    store = SessionStore(tmp_path / "data")
+    window = _window(qtbot, store=store, autosave_ms=60_000)
+    window.add_component("lamp")
+    window.autosave_now()
+    other = tmp_path / "other.circuitcanvas"
+    save_circuit(other, Circuit.starter_loop())
+    monkeypatch.setattr(
+        MainWindow, "_ask_save_changes", lambda self: QMessageBox.StandardButton.Discard
+    )
+
+    assert window.open_document(other)
+    assert store.pending_recovery() is None
+
+
+def test_a_second_copy_of_the_app_keeps_no_autosave(tmp_path: Path) -> None:
+    from circuitcanvas.app import session_store
+
+    first, lock = session_store(tmp_path)
+    second, second_lock = session_store(tmp_path)
+
+    assert lock is not None and second_lock is None
+    assert first.autosave_path is not None
+    assert second.autosave_path is None
+    lock.unlock()
+
+
+def test_reversing_a_battery_turns_it_against_the_main_one(qtbot) -> None:
+    window = _window(qtbot)
+    resistor = window.add_component("resistor")
+    battery = window.add_component("battery")
+    _solved(qtbot, window)
+    assert float(window.current_result.branches[resistor].voltage[-1]) == pytest.approx(18.0)
+    window.scene.select_only(battery)
+    assert not window.inspector.reverse_button.isHidden()
+
+    window.inspector.reverse_button.click()
+    _solved(qtbot, window)
+
+    assert float(window.current_result.branches[resistor].voltage[-1]) == pytest.approx(6.0)
+    # The battery now takes energy: its current out of + is negative.
+    assert float(window.current_result.branches[battery].current[-1]) < 0.0
+    window.undo()
+    _solved(qtbot, window)
+    assert float(window.current_result.branches[resistor].voltage[-1]) == pytest.approx(18.0)
+
+
+def test_recalculating_also_retires_the_equations_and_the_time_slider(qtbot, monkeypatch) -> None:
+    window = _window(qtbot)
+    resistor = window.add_component("resistor")
+    _solved(qtbot, window)
+    window.sidebar_tabs.setCurrentWidget(window.equations)
+    assert window.time_bar.isEnabled()
+    assert window.equations.tree.topLevelItemCount() > 0
+    # Hold the next solve back, to look at the window while it is pending.
+    monkeypatch.setattr(window.controller, "request", lambda revision, snapshot: None)
+
+    window._update_value(resistor, 220.0)
+
+    assert window.current_result is None
+    assert not window.time_bar.isEnabled()
+    assert window.equations.tree.topLevelItemCount() == 0
+    assert window.view.banner.isHidden()
+
+
+def test_moving_a_part_keeps_the_readings(qtbot) -> None:
+    window = _window(qtbot)
+    resistor = window.add_component("resistor")
+    _solved(qtbot, window)
+    result = window.current_result
+
+    window.scene.rotate_component(resistor)
+
+    assert window.current_result is result
+    assert window.details.status_label.text() != "Recalculating…"
+
+
+def test_an_ammeter_across_a_part_gets_a_note(qtbot) -> None:
+    window = _window(qtbot)
+    window.add_component("resistor")
+    second = window.add_component("resistor")
+    window.scene.duplicate_parallel(second, "ammeter")
+    qtbot.waitUntil(lambda: "in series" in window.details.status_label.text(), timeout=3000)
+
+    assert "A1 is connected across" in window.details.status_label.text()
+    assert not window.view.banner.isHidden()

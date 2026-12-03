@@ -30,7 +30,7 @@ from circuitcanvas.domain.serialization import CircuitFileError, load_circuit, s
 from circuitcanvas.examples import EXAMPLES, Example, load_example
 from circuitcanvas.solver.equations import EquationLine, build_equation_report
 from circuitcanvas.solver.results import BranchResult, SimulationResult
-from circuitcanvas.solver.validation import Diagnostic, blocking_parts
+from circuitcanvas.solver.validation import Diagnostic, blocking_parts, bypassing_ammeters
 from circuitcanvas.solver.wire_flow import reconstruct_wire_flows
 
 from .analysis_panel import AnalysisPanel
@@ -42,13 +42,36 @@ from .formatting import format_si
 from .help import ABOUT_HTML, QUICK_START_HTML, HelpDialog, shortcuts_html
 from .icons import icon
 from .inspector import ComponentInspector
-from .messages import describe, describe_blocked, describe_bypassed, describe_open_switches
+from .messages import (
+    describe,
+    describe_blocked,
+    describe_bypassed,
+    describe_bypassing_ammeters,
+    describe_open_switches,
+)
 from .palette import ComponentPalette
 from .playback import PlaybackController
 from .session_store import Recovery, SessionStore
 from .simulation_controller import SimulationController
 from .theme import KIND_NAMES
 from .time_bar import TimeBar
+
+
+def _same_electrics(left: CircuitSnapshot, right: CircuitSnapshot) -> bool:
+    """Whether two snapshots are the same circuit, however differently laid out."""
+
+    def parts(snapshot: CircuitSnapshot) -> tuple[object, ...]:
+        return tuple(
+            (part.id, part.kind, part.node_a, part.node_b, part.value)
+            for part in snapshot.components
+        )
+
+    return (
+        left.source == right.source
+        and left.settings == right.settings
+        and left.nodes == right.nodes
+        and parts(left) == parts(right)
+    )
 
 
 class MainWindow(QMainWindow):
@@ -112,7 +135,11 @@ class MainWindow(QMainWindow):
         self.autosave_timer = QTimer(self)
         self.autosave_timer.setInterval(self.AUTOSAVE_MS if autosave_ms is None else autosave_ms)
         self.autosave_timer.timeout.connect(self.autosave_now)
-        self.autosave_timer.start()
+        # Work left by an earlier session must not be overwritten (or, as this
+        # window is still clean, deleted) before the student is asked about it.
+        self._recovery_settled = self.store.pending_recovery() is None
+        if self._recovery_settled:
+            self.autosave_timer.start()
 
     def _fit_to_screen(self, width: int, height: int) -> None:
         """Open at the preferred size, but never larger than the screen's free area."""
@@ -413,6 +440,7 @@ class MainWindow(QMainWindow):
         self.inspector.value_adjusted.connect(self._adjust_value)
         self.inspector.delete_requested.connect(self._delete_component)
         self.inspector.rotate_requested.connect(self.scene.rotate_component)
+        self.inspector.reverse_requested.connect(self.scene.reverse_component)
         self.inspector.parallel_requested.connect(self._duplicate_parallel)
         self.details.back_requested.connect(self.scene.clearSelection)
         self.source_voltage.valueChanged.connect(self._source_changed)
@@ -456,8 +484,19 @@ class MainWindow(QMainWindow):
     def _circuit_changed(self, revision: int) -> None:
         self.circuit = self.scene.circuit
         self._update_title()
+        snapshot = self.circuit.snapshot()
+        if (
+            self.current_result is not None
+            and self._result_snapshot is not None
+            and _same_electrics(snapshot, self._result_snapshot)
+        ):
+            # Moved, rotated or rerouted: the numbers still hold, so keep them
+            # (and keep playing) instead of blanking everything for a re-solve.
+            self._result_snapshot = snapshot
+            self._show_time_index(self.current_time_index)
+            return
         self._show_recalculating()
-        self._request_solve(revision, self.circuit.snapshot())
+        self._request_solve(revision, snapshot)
 
     def _show_recalculating(self) -> None:
         """Retire the numbers of the circuit as it was until the edited one is solved.
@@ -472,6 +511,9 @@ class MainWindow(QMainWindow):
         self._result_snapshot = None
         self.playback.set_playing(False)
         self.scene.clear_results()
+        self.time_bar.clear()
+        self.equations.clear()
+        self.view.hide_banner()
         self.details.set_status("info", "Recalculating…")
         self.details.clear_readings(len(self.circuit.components), "Recalculating…")
         self.analysis.set_stale("Recalculating…")
@@ -628,6 +670,9 @@ class MainWindow(QMainWindow):
         """Why some readings are zero: a bypassed part, an open switch, a voltmeter in series."""
         snapshot = self.circuit.snapshot()
         notes = []
+        ammeters, shorted = bypassing_ammeters(snapshot)
+        if ammeters:
+            notes.append(describe_bypassing_ammeters(ammeters, shorted))
         bypassed = tuple(
             component.id
             for component in snapshot.components
@@ -822,6 +867,8 @@ class MainWindow(QMainWindow):
 
     def autosave_now(self) -> None:
         """Copy unsaved work aside, so a crash or flat battery loses a minute at most."""
+        if not self._recovery_settled:
+            return  # The earlier session's copy is still waiting for an answer.
         if self.has_unsaved_changes:
             self.store.write_autosave(self.circuit, self._current_path, self._document_name())
         else:
@@ -841,6 +888,14 @@ class MainWindow(QMainWindow):
 
     def offer_recovery(self) -> bool:
         """At start-up, offer back the work an earlier session never saved."""
+        try:
+            return self._offer_recovery()
+        finally:
+            self._recovery_settled = True
+            if not self.autosave_timer.isActive():
+                self.autosave_timer.start()
+
+    def _offer_recovery(self) -> bool:
         recovery = self.store.pending_recovery()
         if recovery is None:
             return False
@@ -888,7 +943,12 @@ class MainWindow(QMainWindow):
         answer = self._ask_save_changes()
         if answer == QMessageBox.StandardButton.Save:
             return self.save_file()
-        return answer == QMessageBox.StandardButton.Discard
+        if answer == QMessageBox.StandardButton.Discard:
+            # Thrown away on purpose: a crash now must not offer it back.
+            if self._recovery_settled:
+                self.store.clear_autosave()
+            return True
+        return False
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._confirm_discard_changes():
