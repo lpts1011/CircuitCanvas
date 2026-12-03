@@ -17,6 +17,7 @@ from PySide6.QtGui import QPainter, QPaintEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -117,6 +118,21 @@ def _styled_plot(plot: pg.PlotItem, label: str, units: str, color: str) -> None:
     plot.getAxis("left").setWidth(64)
 
 
+def _show_zero(plot: pg.PlotItem, values: np.ndarray) -> None:
+    """Fit the vertical axis to ``values`` with zero always in view, off the edge.
+
+    A charging curve starts at 0. pyqtgraph draws a tick label only when the
+    whole label fits inside the axis, so on a short plot a 0 right at the edge
+    loses its label; a fifth of the range below (and above) keeps it.
+    """
+    low = min(0.0, float(np.min(values))) if len(values) else 0.0
+    high = max(0.0, float(np.max(values))) if len(values) else 1.0
+    if high - low <= 0.0:
+        low, high = low - 1.0, high + 1.0
+    margin = 0.2 * (high - low)
+    plot.setYRange(low - margin, high + margin, padding=0.0)
+
+
 class AnalysisPanel(QWidget):
     """Shows how one thing (a component, or the battery) behaves over the simulated time."""
 
@@ -142,17 +158,15 @@ class AnalysisPanel(QWidget):
 
         header = QHBoxLayout()
         header.setSpacing(8)
-        titles = QVBoxLayout()
-        titles.setSpacing(0)
         self.title = _ElidedLabel("Over time")
         self.title.setObjectName("sectionTitle")
+        # The title takes the free width and shortens with "…" on a narrow window,
+        # instead of pushing the buttons off or being cut mid-word.
+        header.addWidget(self.title, 1)
+        # The numbers get a row of their own, the panel's full width, so they still
+        # fit beside nothing on a small laptop screen.
         self.metrics = _ElidedLabel("")
         self.metrics.setObjectName("muted")
-        titles.addWidget(self.title)
-        titles.addWidget(self.metrics)
-        # The titles take the free width and shorten with "…" on a narrow window,
-        # instead of pushing the buttons off or being cut mid-word.
-        header.addLayout(titles, 1)
 
         self.graphs_button = QToolButton()
         self.graphs_button.setText("Graphs")
@@ -181,13 +195,16 @@ class AnalysisPanel(QWidget):
         self.span_auto = QCheckBox("Auto")
         self.span_auto.setChecked(True)
         self.span_auto.setToolTip(
-            "Pick the time span from the circuit's time constants,\n"
-            "so the whole charge, decay or oscillation is visible."
+            "Pick the time span from the circuit's time constants, so a charge or\n"
+            "decay is shown until it settles. A circuit that rings for a long time\n"
+            "gets a shorter span, so its oscillation stays visible: type a longer\n"
+            "span to watch it die away."
         )
         header.addWidget(span_label)
         header.addWidget(self.span_edit)
         header.addWidget(self.span_auto)
         layout.addLayout(header)
+        layout.addWidget(self.metrics)
 
         self.body = QStackedWidget()
         self.placeholder = QLabel()
@@ -198,7 +215,7 @@ class AnalysisPanel(QWidget):
 
         self.plots = pg.GraphicsLayoutWidget()
         # Two plots stay readable even when the window is small.
-        self.plots.setMinimumHeight(170)
+        self.plots.setMinimumHeight(190)
         self.plots.setBackground("w")
         self.plots.ci.setSpacing(4)
         self.voltage_plot = self.plots.addPlot(row=0, col=0)
@@ -222,6 +239,10 @@ class AnalysisPanel(QWidget):
             cursor.sigPositionChanged.connect(self._cursor_dragged)
             plot.addItem(cursor)
             self.cursors.append(cursor)
+        # Dimmed while the curves belong to a circuit that has since been edited.
+        self._stale_effect = QGraphicsOpacityEffect(self.plots)
+        self._stale_effect.setOpacity(1.0)
+        self.plots.setGraphicsEffect(self._stale_effect)
         self.body.addWidget(self.plots)
 
         self.table_model = TransientTableModel()
@@ -245,21 +266,26 @@ class AnalysisPanel(QWidget):
     ) -> None:
         """Plot one component (or the battery) and fill the table with its samples."""
         self._time = time
+        self._set_dimmed(False)
         self.title.setText(title or f"{name} over time")
         self.voltage_curve.setData(time, branch.voltage)
         self.current_curve.setData(time, branch.current)
         self.voltage_plot.setXRange(0.0, float(time[-1]) if len(time) else 1.0, padding=0.01)
+        _show_zero(self.voltage_plot, branch.voltage)
+        _show_zero(self.current_plot, branch.current)
         self.table_model.set_data(time, branch)
         peak = float(np.max(np.abs(branch.current))) if len(time) else 0.0
-        final = float(branch.voltage[-1]) if len(time) else 0.0
+        last = float(branch.voltage[-1]) if len(time) else 0.0
+        # "At end of span", not "final": a ringing circuit may not have settled yet.
         self.metrics.setText(
-            f"Peak current {format_si(peak, 'A')}   ·   Final voltage {format_si(final, 'V')}"
+            f"Peak current {format_si(peak, 'A')}  ·  Voltage at end {format_si(last, 'V')}"
         )
         self._show_current_view()
 
     def show_placeholder(self, text: str) -> None:
         """Replace stale graphs with a short explanation."""
         self._time = np.array([], dtype=float)
+        self._set_dimmed(False)
         self.title.setText("Over time")
         self.metrics.setText("")
         self.voltage_curve.setData([], [])
@@ -268,6 +294,25 @@ class AnalysisPanel(QWidget):
         self.table_model.set_data(empty, BranchResult(empty, empty, empty, empty))
         self.placeholder.setText(text)
         self.body.setCurrentIndex(self._PLACEHOLDER)
+
+    def set_stale(self, text: str) -> None:
+        """Keep the old curves in view, dimmed, until the edited circuit is solved.
+
+        Swapping them for a placeholder on every slider step would make the panel
+        flicker; dimming them says just as clearly that they are out of date.
+        """
+        if not len(self._time):
+            return
+        self._set_dimmed(True)
+        self.metrics.setText(text)
+
+    @property
+    def is_stale(self) -> bool:
+        return self._stale_effect.opacity() < 1.0
+
+    def _set_dimmed(self, dimmed: bool) -> None:
+        self._stale_effect.setOpacity(0.35 if dimmed else 1.0)
+        self.table.setEnabled(not dimmed)
 
     def clear(self) -> None:
         self.show_placeholder("Add a component to see how it behaves over time.")

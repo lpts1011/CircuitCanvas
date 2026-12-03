@@ -45,7 +45,7 @@ The application does not call an external circuit simulator. Its Python solver a
 - Movable components, 90° rotation, route-constrained junctions, and editable wire bends
 - Repeated addition of any practical number of R, C, and L components
 - Engineering-style value entry (`4.7k`, `10u`, `4k7`, `2.2 MΩ`) and logarithmic sliders
-- An automatic time span of about five time constants, so slow and fast circuits both show their whole response (or type your own span)
+- An automatic time span of about five time constants, so slow and fast circuits both show their charge or decay; a circuit that rings for a long time gets a shorter span that keeps its oscillation visible (or type your own span)
 - Live voltage and current labels next to every component
 - Animated blue arrows whose direction and speed follow solved wire current
 - Complete KCL, independent KVL-loop, and element-law equations
