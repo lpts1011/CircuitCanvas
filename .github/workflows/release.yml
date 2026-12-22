@@ -35,6 +35,8 @@ jobs:
           cache: pip
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
+      - run: python scripts/build_native.py
+      - run: python -c "from circuitcanvas.solver.native import _kernel; assert _kernel is not None"
       - name: Read the app version
         id: version
         shell: bash

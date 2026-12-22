@@ -11,3 +11,4 @@ dist/
 *.spec~
 .DS_Store
 *.circuitcanvas
+/src/circuitcanvas/solver/_transient.*

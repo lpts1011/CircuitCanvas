@@ -128,3 +128,34 @@ def test_cursor_snaps_to_nearest_sample_including_endpoints_and_ties(qtbot) -> N
         panel.cursors[0].setValue(position)
 
     assert seen == [0, 1, 2, 3]
+
+
+def test_downsampling_preserves_raw_samples_and_skips_uneven_grids(qtbot):
+    panel = AnalysisPanel()
+    qtbot.addWidget(panel)
+    time = np.linspace(0, 1, 20001)
+    voltage = np.zeros_like(time)
+    voltage[120] = 10
+    branch = BranchResult(voltage, voltage, voltage, voltage)
+    panel.set_branch("R1", time, branch)
+    assert panel.voltage_curve.opts["autoDownsample"]
+    assert panel.table_model.rowCount() == len(time)
+    assert panel.voltage_curve.getOriginalDataset()[1][120] == 10
+    panel.set_branch("R1", time**2, branch)
+    assert not panel.voltage_curve.opts["autoDownsample"]
+
+
+def test_playback_tracks_simulated_time_on_uneven_grid(monkeypatch):
+    from circuitcanvas.ui import playback
+
+    player = playback.PlaybackController()
+    times = np.array([0, 0.01, 0.02, 0.1, 0.9, 1.0])
+    player.set_timeline(samples=len(times), duration=1, times=times)
+    monkeypatch.setattr(playback, "monotonic", lambda: 0.0)
+    player.seek(0)
+    monkeypatch.setattr(playback, "monotonic", lambda: 3.0)
+    player._tick()
+    assert player.index == 3
+    monkeypatch.setattr(playback, "monotonic", lambda: 6.01)
+    player._tick()
+    assert player.index == 5

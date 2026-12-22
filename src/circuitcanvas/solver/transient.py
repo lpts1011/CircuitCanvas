@@ -8,10 +8,10 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.linalg import (  # type: ignore[import-untyped]
     LinAlgError,
-    lu_factor,
     lu_solve,
     null_space,
 )
+from scipy.sparse import issparse  # type: ignore[import-untyped]
 
 from circuitcanvas.domain.circuit import CircuitSnapshot, SimulationSettings
 from circuitcanvas.domain.components import (
@@ -26,6 +26,7 @@ from circuitcanvas.domain.components import (
 )
 from circuitcanvas.domain.phases import phases
 
+from . import cancellation, native
 from .mna import MNASystem, assemble, stored_vector
 from .results import BranchResult, SimulationResult
 from .timescale import nice_ceil, time_span_estimate
@@ -208,8 +209,11 @@ class _Stepper:
         """Solve ``(G + weight·C) x = rhs``, factorizing once per step length."""
         factor = self._factors.get(weight)
         if factor is None:
-            factor = lu_factor(self._system.g + weight * self._system.c + self._pin)
+            lhs = self._system.g + weight * self._system.c + self._pin
+            factor = native.sparse_factor(lhs) if issparse(lhs) else native.factor(lhs)
             self._factors[weight] = factor
+        if hasattr(factor, "solve"):
+            return np.asarray(factor.solve(rhs), dtype=float)
         return np.asarray(lu_solve(factor, rhs, check_finite=False), dtype=float)
 
     def start(self, stored: np.ndarray, step: float) -> np.ndarray:
@@ -263,7 +267,43 @@ def _integrate(
         stepper = _Stepper(system, undecided)
         x = x_rate = np.zeros(0)
         before = start
+        if not system.c.size or (not issparse(system.c) and not np.any(system.c)):
+            solution = stepper._solve(1.0, system.source_vector)
+            state[:] = solution
+            return _Run(
+                state,
+                rate,
+                np.full(
+                    len(moments), np.linalg.norm(system.g @ solution - system.source_vector, np.inf)
+                ),
+            )
         for index, moment in enumerate(moments):
+            if index % 64 == 0:
+                cancellation.check()
+            if (
+                index == 1
+                and len(moments) > 2
+                and native._kernel is not None
+                and undecided is None
+                and pieces == 1
+                and np.allclose(np.diff(moments), dt, rtol=1e-8, atol=0)
+            ):
+                trap = method == "trapezoidal"
+                lhs = system.g + ((2.0 if trap else 1.0) / dt) * system.c
+                integrate = native.integrate_sparse if issparse(lhs) else native.integrate
+                state, rate = integrate(
+                    system.g,
+                    system.c,
+                    system.source_vector,
+                    lhs,
+                    system.c,
+                    dt,
+                    trap,
+                    len(moments),
+                    x,
+                    x_rate,
+                )
+                break
             gap = float(moment - before)
             if index == 0 or before - start < dt / 2.0:
                 # The second interval too, when a flip left next to nothing of the first.
@@ -346,11 +386,32 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
     if diagnostics:
         raise CircuitSimulationError(diagnostics[0].message)
 
+    return _simulate_validated(snapshot)
+
+
+def _simulate_validated(snapshot: CircuitSnapshot) -> SimulationResult:
+    cancellation.check()
     stages = phases(snapshot)
-    systems = [assemble(stage.snapshot, isolated=index > 0) for index, stage in enumerate(stages)]
+    systems = [
+        assemble(stage.snapshot, isolated=index > 0, allow_sparse=not has_wire_loop(stage.snapshot))
+        for index, stage in enumerate(stages)
+    ]
     settings, shortened = _resolve(snapshot.settings, [stage.start for stage in stages], systems)
     # The first sample is the moment before the battery is connected: all zero.
     time = np.linspace(0.0, settings.duration, settings.samples, dtype=float)
+    first = systems[0]
+    if settings.adaptive and len(stages) == 1 and not has_wire_loop(snapshot) and first.modes:
+        candidate = None
+        if native._kernel is not None and not issparse(first.g) and len(first.source_vector) <= 64:
+            candidate = native.adaptive(
+                first.g,
+                first.c,
+                first.source_vector,
+                settings.duration,
+                settings.samples,
+                settings.method == "trapezoidal",
+            )
+        time = (candidate or _adaptive_state(settings, first, False))[0]
     dt = float(time[1] - time[0])
     kinds = {component.id: component for component in snapshot.components}
     voltages = {name: np.zeros_like(time) for name in kinds}
@@ -400,9 +461,10 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
                 held[name] = float(stored[-1])
 
     branches: dict[str, BranchResult] = {}
+    zero = np.broadcast_to(0.0, time.shape)
     for name, component in kinds.items():
         voltage, current = voltages[name], currents[name]
-        energy = np.zeros_like(time)
+        energy = zero
         if isinstance(component, Capacitor):
             energy = 0.5 * component.capacitance * voltage**2
         elif isinstance(component, Inductor):
@@ -430,3 +492,86 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
         },
         flips=tuple(stage.start for stage in stages[1:] if stage.start < time[-1]),
     )
+
+
+class _Factor:
+    """Solves ``lhs x = b``: by LU, or by the least-norm answer when a loop of
+    switches or ammeters leaves the share of current between them open."""
+
+    def __init__(self, lhs: np.ndarray, *, least_norm: bool) -> None:
+        self._inverse = np.linalg.pinv(lhs, rcond=1e-12) if least_norm else None
+        self._sparse = native.sparse_factor(lhs) if issparse(lhs) else None
+        self._lu = None if least_norm or self._sparse is not None else native.factor(lhs)
+
+    def solve(self, rhs: np.ndarray) -> np.ndarray:
+        if self._sparse is not None:
+            return np.asarray(self._sparse.solve(rhs), dtype=float)
+        if self._inverse is not None:
+            return np.asarray(self._inverse @ rhs, dtype=float)
+        return np.asarray(lu_solve(self._lu, rhs), dtype=float)
+
+
+def _adaptive_state(
+    settings: SimulationSettings, system: MNASystem, least_norm: bool
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Compare one step with two half steps. Keep both accepted half steps
+    so capacitor currents, residuals and worked equations use the same grid.
+    """
+    from functools import lru_cache
+
+    g, c, b = system.g, system.c, system.source_vector
+    trap = settings.method == "trapezoidal"
+    end = settings.duration
+    times = [0.0]
+    states = [np.zeros_like(b)]
+    residuals = [0.0]
+    peak = np.zeros_like(b)
+
+    @lru_cache(maxsize=4)
+    def coefficients(h: float) -> tuple[_Factor, np.ndarray]:
+        scaled = (2.0 if trap else 1.0) * c / h
+        return _Factor(g + scaled, least_norm=least_norm), scaled - g if trap else scaled
+
+    def advance(x: np.ndarray, h: float, first: bool) -> np.ndarray:
+        factor, history = coefficients(h)
+        rhs = history @ x + b
+        return factor.solve(rhs + b if trap and not first else rhs)
+
+    h = end / min(settings.samples - 1, 64)
+    for _ in range(50000):
+        cancellation.check()
+        t = times[-1]
+        remaining = end - t
+        if h >= remaining * (1 - 1e-14):
+            h = remaining
+        half = h * 0.5
+        if not t < t + half < t + h:
+            raise CircuitSimulationError("Adaptive time step became too small. Shorten the span.")
+        x = states[-1]
+        coarse = advance(x, h, t == 0)
+        middle = advance(x, half, t == 0)
+        fine = advance(middle, half, False)
+        # At the source discontinuity, normalise against the initial trial.
+        if t == 0:
+            peak = np.maximum(peak, np.abs(fine))
+        scale = 1e-10 + 1e-5 * np.maximum(peak, np.abs(fine))
+        error = float(np.max(np.abs(fine - coarse) / scale))
+        if not np.isfinite(error):
+            raise CircuitSimulationError("Non-finite adaptive solution. Check component values.")
+        if error > 1.0:
+            h = half
+            continue
+        for moment, y in ((t + half, middle), (end if h == remaining else t + h, fine)):
+            prev = states[-1]
+            v = (prev + y) * 0.5 if trap else y
+            drive = b * 0.5 if trap and len(times) == 1 else b
+            equation = g @ v + c @ ((y - prev) / (moment - times[-1])) - drive
+            residuals.append(float(np.linalg.norm(equation, np.inf)))
+            times.append(moment)
+            states.append(y)
+            peak = np.maximum(peak, np.abs(y))
+        if times[-1] >= end:
+            return np.asarray(times), np.asarray(states), np.asarray(residuals)
+        if error < 0.1:
+            h *= 2
+    raise CircuitSimulationError("Adaptive step limit reached. Shorten the time span.")

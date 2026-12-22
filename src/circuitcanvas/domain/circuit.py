@@ -17,6 +17,7 @@ class SimulationSettings:
     #: When True the solver picks the span from the circuit's time constants and
     #: ``duration`` is only used for circuits without any (purely resistive ones).
     auto_duration: bool = False
+    adaptive: bool = False
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.duration) or self.duration <= 0:

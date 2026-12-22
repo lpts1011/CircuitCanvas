@@ -79,6 +79,11 @@ class BatteryItem(QGraphicsObject):
         self.terminals["a"].setPos(0, -70)
         self.terminals["b"].setPos(0, 70)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.set_voltage(voltage)
+
+    def set_voltage(self, voltage: float) -> None:
+        self.voltage = voltage
+        self.update()
         self.setToolTip(
             f"Battery: {format_si(voltage, 'V')} DC, switched on at t = 0.\n"
             "Double-click to change the voltage."
