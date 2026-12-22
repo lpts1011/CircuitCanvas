@@ -122,22 +122,26 @@ def _edges(snapshot: CircuitSnapshot, result: SimulationResult, index: int) -> l
     return edges
 
 
+@lru_cache(maxsize=16)
+def _incidence(
+    nodes: tuple[str, ...], ground: str, topology: tuple[tuple[str, str, bool, bool], ...]
+) -> tuple[tuple[str, tuple[tuple[int, int], ...]], ...]:
+    rows: dict[str, list[tuple[int, int]]] = {}
+    for i, (a, b, conducting, outward) in enumerate(topology):
+        if conducting:
+            sign = -1 if outward else 1
+            rows.setdefault(a, []).append((sign, i))
+            if b != a:
+                rows.setdefault(b, []).append((-sign, i))
+    return tuple((node, tuple(rows[node])) for node in nodes if node != ground and node in rows)
+
+
 def _kcl_lines(snapshot: CircuitSnapshot, edges: list[_Edge]) -> tuple[EquationLine, ...]:
     lines: list[EquationLine] = []
-    ground = snapshot.source.node_b
-    # A spare ring of wire that touches neither the battery nor a component has no
-    # current law worth stating ("0 = 0"); the solver leaves it out too.
-    edges = [edge for edge in edges if edge.conducts]
-    touched = {node for edge in edges for node in (edge.node_a, edge.node_b)}
-    nodes = (node for node in snapshot.nodes if node != ground and node in touched)
-    for number, node in enumerate(nodes, start=1):
-        signed_edges: list[tuple[int, _Edge]] = []
-        for edge in edges:
-            flip = -1 if edge.out_of_a else 1
-            if edge.node_a == node:
-                signed_edges.append((flip, edge))
-            elif edge.node_b == node:
-                signed_edges.append((-flip, edge))
+    topology = tuple((e.node_a, e.node_b, e.conducts, e.out_of_a) for e in edges)
+    rows = _incidence(snapshot.nodes, snapshot.source.node_b, topology)
+    for number, (node, indices) in enumerate(rows, start=1):
+        signed_edges = [(sign, edges[i]) for sign, i in indices]
         residual = sum(sign * edge.current for sign, edge in signed_edges)
         terms = [(sign, f"I_{edge.id}") for sign, edge in signed_edges]
         values = [(sign, edge.current) for sign, edge in signed_edges]
@@ -183,7 +187,8 @@ def _tree_path(
     return path
 
 
-def _cycle_edges(edges: list[_Edge]) -> list[list[tuple[int, int]]]:
+@lru_cache(maxsize=16)
+def _cycle_edges(edges: tuple[tuple[str, str], ...]) -> list[list[tuple[int, int]]]:
     parent: dict[str, str] = {}
     adjacency: dict[str, list[tuple[str, int]]] = {}
 
@@ -195,17 +200,17 @@ def _cycle_edges(edges: list[_Edge]) -> list[list[tuple[int, int]]]:
 
     cycles: list[list[tuple[int, int]]] = []
     for index, edge in enumerate(edges):
-        root_a = find(edge.node_a)
-        root_b = find(edge.node_b)
+        root_a = find(edge[0])
+        root_b = find(edge[1])
         if root_a != root_b:
             parent[root_b] = root_a
-            adjacency.setdefault(edge.node_a, []).append((edge.node_b, index))
-            adjacency.setdefault(edge.node_b, []).append((edge.node_a, index))
+            adjacency.setdefault(edge[0], []).append((edge[1], index))
+            adjacency.setdefault(edge[1], []).append((edge[0], index))
             continue
         cycle: list[tuple[int, int]] = [(index, 1)]
-        for tree_index, path_from, path_to in _tree_path(adjacency, edge.node_b, edge.node_a):
+        for tree_index, path_from, path_to in _tree_path(adjacency, edge[1], edge[0]):
             tree_edge = edges[tree_index]
-            sign = 1 if (tree_edge.node_a, tree_edge.node_b) == (path_from, path_to) else -1
+            sign = 1 if (tree_edge[0], tree_edge[1]) == (path_from, path_to) else -1
             cycle.append((tree_index, sign))
         cycles.append(cycle)
     return cycles
@@ -213,7 +218,9 @@ def _cycle_edges(edges: list[_Edge]) -> list[list[tuple[int, int]]]:
 
 def _kvl_lines(edges: list[_Edge]) -> tuple[EquationLine, ...]:
     lines: list[EquationLine] = []
-    for number, cycle in enumerate(_cycle_edges(edges), start=1):
+    for number, cycle in enumerate(
+        _cycle_edges(tuple((e.node_a, e.node_b) for e in edges)), start=1
+    ):
         residual = sum(sign * edges[index].voltage for index, sign in cycle)
         terms = [(sign, f"V_{edges[index].id}") for index, sign in cycle]
         values = [(sign, edges[index].voltage) for index, sign in cycle]
@@ -242,7 +249,8 @@ def _law_lines(
     snapshot: CircuitSnapshot, result: SimulationResult, index: int
 ) -> tuple[EquationLine, ...]:
     lines: list[EquationLine] = []
-    dt = float(result.time[1] - result.time[0])
+    end = max(index, 1)
+    dt = float(result.time[end] - result.time[end - 1])
     previous = max(0, index - 1)
     for component in snapshot.components:
         branch = result.branches[component.id]

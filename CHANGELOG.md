@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0.dev1
+
+Development preview based on 0.5.0. Integration with 0.6.0 is pending.
+Use copies of older projects only. Timed switches are not supported here.
+
+- Accelerate transient simulation with Rust, sparse LU and adaptive time steps.
+- Update edited parts in place, cancel obsolete solves and defer worked steps.
+- Add optional OpenGL waveform rendering and peak downsampling.
+
 ## 0.5.0
 
 CircuitCanvas now solves circuit problems, not only simulates them: type a circuit, read

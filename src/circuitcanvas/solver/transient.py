@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import replace
 
 import numpy as np
-from scipy.linalg import LinAlgError, lu_factor, lu_solve  # type: ignore[import-untyped]
+from scipy.linalg import LinAlgError, lu_solve  # type: ignore[import-untyped]
+from scipy.sparse import issparse  # type: ignore[import-untyped]
 
 from circuitcanvas.domain.circuit import CircuitSnapshot, SimulationSettings
 from circuitcanvas.domain.components import (
@@ -18,6 +19,7 @@ from circuitcanvas.domain.components import (
     Voltmeter,
 )
 
+from . import cancellation, native
 from .mna import MNASystem, assemble
 from .results import BranchResult, SimulationResult
 from .timescale import time_span_estimate
@@ -136,9 +138,12 @@ class _Factor:
 
     def __init__(self, lhs: np.ndarray, *, least_norm: bool) -> None:
         self._inverse = np.linalg.pinv(lhs, rcond=1e-12) if least_norm else None
-        self._lu = None if least_norm else lu_factor(lhs)
+        self._sparse = native.sparse_factor(lhs) if issparse(lhs) else None
+        self._lu = None if least_norm or self._sparse is not None else native.factor(lhs)
 
     def solve(self, rhs: np.ndarray) -> np.ndarray:
+        if self._sparse is not None:
+            return np.asarray(self._sparse.solve(rhs), dtype=float)
         if self._inverse is not None:
             return np.asarray(self._inverse @ rhs, dtype=float)
         return np.asarray(lu_solve(self._lu, rhs), dtype=float)
@@ -149,37 +154,69 @@ def _solve_state(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     time = np.linspace(0.0, settings.duration, settings.samples, dtype=float)
     dt = float(time[1] - time[0])
-    state = np.zeros((settings.samples, system.g.shape[0]), dtype=float)
-    residual = np.zeros(settings.samples, dtype=float)
     b_on = system.source_vector
-    b_off = np.zeros_like(b_on)
-
+    trapezoidal = settings.method != "backward-euler"
     try:
-        if settings.method == "backward-euler":
-            lhs = system.g + system.c / dt
-            history = system.c / dt
-            factor = _Factor(lhs, least_norm=least_norm)
-            for index in range(1, settings.samples):
-                state[index] = factor.solve(history @ state[index - 1] + b_on)
-                equation = (
-                    system.g @ state[index]
-                    + system.c @ ((state[index] - state[index - 1]) / dt)
-                    - b_on
+        sparse = issparse(system.c)
+        dynamic = bool(system.c.size) if sparse else bool(np.any(system.c))
+        if settings.adaptive and dynamic:
+            adaptive = None
+            if native._kernel is not None and not least_norm and not sparse and len(b_on) <= 64:
+                adaptive = native.adaptive(
+                    system.g, system.c, b_on, settings.duration, settings.samples, trapezoidal
                 )
-                residual[index] = np.linalg.norm(equation, ord=np.inf)
+            grid, values, errors = adaptive or _adaptive_state(settings, system, least_norm)
+            if not np.isfinite(values).all() or not np.isfinite(errors).all():
+                raise CircuitSimulationError(
+                    "Non-finite adaptive solution. Check component values."
+                )
+            return grid, values, errors
+        scaled = 2.0 * system.c / dt if trapezoidal else system.c / dt
+        lhs = system.g + scaled
+        history = scaled - system.g if trapezoidal else scaled
+        if not dynamic:
+            # A DC step has a single post-switch state, including ideal wire loops.
+            solution = _Factor(lhs, least_norm=least_norm).solve(b_on)
+            state = np.empty((settings.samples, len(solution)))
+            state[0] = 0
+            state[1:] = solution
+            residual = np.full(settings.samples, np.linalg.norm(lhs @ solution - b_on, np.inf))
+            residual[0] = 0
+            if trapezoidal:
+                residual[1] *= 0.5
+        elif native._kernel is not None and not least_norm:
+            integrate = native.integrate_sparse if sparse else native.integrate
+            state, residual = integrate(
+                system.g, system.c, b_on, lhs, history, dt, trapezoidal, settings.samples
+            )
         else:
-            lhs = system.g + 2.0 * system.c / dt
-            history = 2.0 * system.c / dt - system.g
+            state = np.zeros((settings.samples, system.g.shape[0]), dtype=float)
+            residual = np.zeros(settings.samples, dtype=float)
+            b_off = np.zeros_like(b_on)
             factor = _Factor(lhs, least_norm=least_norm)
-            for index in range(1, settings.samples):
-                previous_b = b_off if index == 1 else b_on
-                state[index] = factor.solve(history @ state[index - 1] + previous_b + b_on)
-                equation = (
-                    system.g @ ((state[index] + state[index - 1]) / 2.0)
-                    + system.c @ ((state[index] - state[index - 1]) / dt)
-                    - (previous_b + b_on) / 2.0
-                )
-                residual[index] = np.linalg.norm(equation, ord=np.inf)
+            if not trapezoidal:
+                for index in range(1, settings.samples):
+                    if index % 64 == 0:
+                        cancellation.check()
+                    state[index] = factor.solve(history @ state[index - 1] + b_on)
+                    equation = (
+                        system.g @ state[index]
+                        + system.c @ ((state[index] - state[index - 1]) / dt)
+                        - b_on
+                    )
+                    residual[index] = np.linalg.norm(equation, ord=np.inf)
+            else:
+                for index in range(1, settings.samples):
+                    if index % 64 == 0:
+                        cancellation.check()
+                    previous_b = b_off if index == 1 else b_on
+                    state[index] = factor.solve(history @ state[index - 1] + previous_b + b_on)
+                    equation = (
+                        system.g @ ((state[index] + state[index - 1]) / 2.0)
+                        + system.c @ ((state[index] - state[index - 1]) / dt)
+                        - (previous_b + b_on) / 2.0
+                    )
+                    residual[index] = np.linalg.norm(equation, ord=np.inf)
     except (LinAlgError, ValueError, np.linalg.LinAlgError) as exc:
         raise CircuitSimulationError(
             "The circuit equations are singular. Check for floating nodes or ideal loops."
@@ -197,17 +234,25 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
     if diagnostics:
         raise CircuitSimulationError(diagnostics[0].message)
 
-    system = assemble(snapshot)
+    return _simulate_validated(snapshot)
+
+
+def _simulate_validated(snapshot: CircuitSnapshot) -> SimulationResult:
+    cancellation.check()
+    least_norm = has_wire_loop(snapshot)
+    system = assemble(snapshot, allow_sparse=not least_norm)
     settings, shortened = _resolve(snapshot.settings, system)
-    time, state, residual = _solve_state(settings, system, least_norm=has_wire_loop(snapshot))
-    dt = float(time[1] - time[0])
+    time, state, residual = _solve_state(settings, system, least_norm=least_norm)
+    dt = np.diff(time) if settings.adaptive else float(time[1] - time[0])
+    cancellation.check()
     node_voltages = {node: _node_voltage(system, state, node) for node in snapshot.nodes}
     node_voltages.update(unpowered_voltages(snapshot, system, node_voltages))
     branches: dict[str, BranchResult] = {}
 
+    zero = np.broadcast_to(0.0, time.shape)
     for component in snapshot.components:
         voltage = node_voltages[component.node_a] - node_voltages[component.node_b]
-        energy = np.zeros_like(voltage)
+        energy = zero
         if isinstance(component, Resistor | Lamp):
             current = voltage / component.resistance
         elif isinstance(component, Capacitor):
@@ -224,8 +269,8 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
                 current = -current
         else:
             # A voltmeter, an open switch, or a bypassed ammeter: no current.
-            current = np.zeros_like(voltage)
-        power = voltage * current
+            current = zero
+        power = zero if current is zero else voltage * current
         branches[component.id] = BranchResult(voltage, current, power, energy)
 
     source_current = state[:, system.source_index]
@@ -253,3 +298,69 @@ def simulate(snapshot: CircuitSnapshot) -> SimulationResult:
             "span_shortened": 1.0 if shortened else 0.0,
         },
     )
+
+
+def _adaptive_state(
+    settings: SimulationSettings, system: MNASystem, least_norm: bool
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Compare one step with two half steps. Keep both accepted half steps
+    so capacitor currents, residuals and worked equations use the same grid.
+    """
+    from functools import lru_cache
+
+    g, c, b = system.g, system.c, system.source_vector
+    trap = settings.method == "trapezoidal"
+    end = settings.duration
+    times = [0.0]
+    states = [np.zeros_like(b)]
+    residuals = [0.0]
+    peak = np.zeros_like(b)
+
+    @lru_cache(maxsize=4)
+    def coefficients(h: float) -> tuple[_Factor, np.ndarray]:
+        scaled = (2.0 if trap else 1.0) * c / h
+        return _Factor(g + scaled, least_norm=least_norm), scaled - g if trap else scaled
+
+    def advance(x: np.ndarray, h: float, first: bool) -> np.ndarray:
+        factor, history = coefficients(h)
+        rhs = history @ x + b
+        return factor.solve(rhs + b if trap and not first else rhs)
+
+    h = end / min(settings.samples - 1, 64)
+    for _ in range(50000):
+        cancellation.check()
+        t = times[-1]
+        remaining = end - t
+        if h >= remaining * (1 - 1e-14):
+            h = remaining
+        half = h * 0.5
+        if not t < t + half < t + h:
+            raise CircuitSimulationError("Adaptive time step became too small. Shorten the span.")
+        x = states[-1]
+        coarse = advance(x, h, t == 0)
+        middle = advance(x, half, t == 0)
+        fine = advance(middle, half, False)
+        # At the source discontinuity, normalise against the initial trial.
+        if t == 0:
+            peak = np.maximum(peak, np.abs(fine))
+        scale = 1e-10 + 1e-5 * np.maximum(peak, np.abs(fine))
+        error = float(np.max(np.abs(fine - coarse) / scale))
+        if not np.isfinite(error):
+            raise CircuitSimulationError("Non-finite adaptive solution. Check component values.")
+        if error > 1.0:
+            h = half
+            continue
+        for moment, y in ((t + half, middle), (end if h == remaining else t + h, fine)):
+            prev = states[-1]
+            v = (prev + y) * 0.5 if trap else y
+            drive = b * 0.5 if trap and len(times) == 1 else b
+            equation = g @ v + c @ ((y - prev) / (moment - times[-1])) - drive
+            residuals.append(float(np.linalg.norm(equation, np.inf)))
+            times.append(moment)
+            states.append(y)
+            peak = np.maximum(peak, np.abs(y))
+        if times[-1] >= end:
+            return np.asarray(times), np.asarray(states), np.asarray(residuals)
+        if error < 0.1:
+            h *= 2
+    raise CircuitSimulationError("Adaptive step limit reached. Shorten the time span.")

@@ -172,3 +172,38 @@ def test_answers_are_visible_at_every_size(qtbot, window, size) -> None:
     window.view.fit_circuit()
     circuit = window.view.mapFromScene(window.scene.itemsBoundingRect()).boundingRect()
     assert not circuit.intersects(window.view.controls.geometry())
+
+
+def test_edit_reuses_canvas_and_lazily_solves_latest_steps(qtbot, window, monkeypatch):
+    from circuitcanvas.ui import main_window
+
+    original = main_window.solve_by_hand
+    seen = []
+
+    def record(snapshot):
+        seen.append(snapshot)
+        return original(snapshot)
+
+    monkeypatch.setattr(main_window, "solve_by_hand", record)
+    _type(qtbot, window, "100 + 1uF")
+    items = dict(window.scene.component_items)
+    battery = window.scene.battery_item
+    window._update_value("R1", 200.0)
+    window._source_changed(7.0)
+    qtbot.waitUntil(lambda: window.current_result is not None)
+    assert not seen
+    assert window.scene.battery_item is battery and battery.voltage == 7.0
+    assert all(item is window.scene.component_items[k] for k, item in items.items())
+    assert items["R1"].component.resistance == 200.0
+    window.analysis.steps_button.click()
+    window.copy_solution()
+    assert len(seen) == 1 and seen[0].source.voltage == 7.0
+    assert seen[0].components[0].value == 200.0
+
+
+def test_gpu_fallback(window, monkeypatch):
+    from PySide6.QtGui import QGuiApplication
+
+    monkeypatch.setattr(QGuiApplication, "platformName", lambda: "offscreen")
+    window.gpu_action.trigger()
+    assert not window.gpu_action.isChecked()

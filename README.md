@@ -190,3 +190,45 @@ The next mathematically coherent extension is a sinusoidal source with impedance
 ## License
 
 Released under the [MIT License](LICENSE).
+
+### Optional Rust transient solver
+
+From a source checkout with the Python environment activated and Rust installed
+(`rustc` on PATH, no Cargo dependencies), run:
+
+```sh
+python scripts/build_native.py
+python -m pytest tests/solver
+python scripts/benchmark_transient.py
+```
+
+Restart the app after building. Python assembles the equations and SciPy factors
+the matrix once. Rust performs the repeated triangular solves, time integration
+and residual checks. Ideal loops requiring a minimum-norm solution retain SciPy.
+Set `CIRCUITCANVAS_PYTHON_ONLY=1` before launch to disable Rust. Without the
+local library, including in the pure Python wheel, the SciPy path is automatic.
+Desktop release builds compile and bundle the library.
+
+### Simulation performance and accuracy
+
+Fixed steps remain the default. A resistive circuit with a constant source needs
+one solve after switch-on. For dynamic circuits the Rust kernel compresses the
+history, residual and triangular matrices when there are at least 16 unknowns,
+64 samples and at most 50% non-zero LU entries. At 256 unknowns the transient solver switches to sparse assembly and SuperLU
+unless an ideal loop requires the dense minimum-norm path. Automatic span
+estimation still uses a dense eigenvalue calculation for dynamic circuits. An eight-entry cache reuses identical
+coefficient matrices of up to 256 unknowns across voltage edits.
+
+Choose **Tools → Adaptive time steps** to compare one step with two half steps
+and refine the grid where the response changes rapidly. The setting is saved
+in the circuit. This optional mode uses a variable sample count and may
+take longer than the fixed-step Rust path. The local error estimate uses a
+relative scale of 1e-5 and an absolute floor of 1e-10. It does not bound the
+total error. CSV, table, equations and playback use the accepted sample times.
+Large uniform plots use peak downsampling for display only.
+
+Adaptive integration uses Rust for nonsingular systems with up to 64 unknowns
+and SciPy otherwise. New edits cancel superseded simulations at checkpoints.
+Dynamic circuits generate worked solutions when opening Steps, copying or
+exporting. Use **View → OpenGL waveform rendering** to opt into a hardware
+viewport on supported desktops. Software rendering remains the default.

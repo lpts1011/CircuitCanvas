@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.sparse import csc_matrix  # type: ignore[import-untyped]
 
 from circuitcanvas.domain.circuit import CircuitSnapshot
 from circuitcanvas.domain.components import (
@@ -18,15 +22,15 @@ from circuitcanvas.domain.components import (
     source_voltage,
 )
 
-from .validation import conducting_networks
+from .validation import Networks
 
 FloatArray = NDArray[np.float64]
 
 
 @dataclass(frozen=True, slots=True)
 class MNASystem:
-    g: FloatArray
-    c: FloatArray
+    g: FloatArray | csc_matrix
+    c: FloatArray | csc_matrix
     source_vector: FloatArray
     node_indices: dict[str, int]
     source_index: int
@@ -76,35 +80,60 @@ def has_branch_current(component: Component) -> bool:
     return isinstance(component, Inductor) or (stamps(component) and is_source_like(component))
 
 
-def assemble(snapshot: CircuitSnapshot) -> MNASystem:
-    ground = snapshot.source.node_b
-    # Only nodes that parts conduct to the battery carry an equation. A spare ring
-    # of wire joined to nothing, or a branch reached only through a voltmeter or an
-    # open switch, has nothing to fix its voltage, and keeping it would make the
-    # whole system singular. Those voltages are filled in after the solve
-    # (see ``unpowered_voltages``).
-    networks = conducting_networks(snapshot)
-    powered = networks.find(snapshot.source.node_a)
-    used = {snapshot.source.node_a, snapshot.source.node_b}
-    for component in snapshot.components:
-        if stamps(component):
-            used.update((component.node_a, component.node_b))
-    node_names = sorted(
-        node
-        for node in snapshot.nodes
-        if node != ground and node in used and networks.find(node) == powered
+SPARSE_THRESHOLD = 256
+
+
+def _compressed(entries: dict[tuple[int, int], float], size: int) -> Any:
+    locations = list(entries)
+    matrix = csc_matrix(
+        (list(entries.values()), ([r for r, _ in locations], [c for _, c in locations])),
+        shape=(size, size),
+        dtype=float,
     )
-    node_indices = {node: index for index, node in enumerate(node_names)}
-    parts = [
-        component
-        for component in snapshot.components
-        if stamps(component) and networks.find(component.node_a) == powered
-    ]
-    branch_parts = [component for component in parts if has_branch_current(component)]
-    source_index = len(node_names)
-    size = len(node_names) + 1 + len(branch_parts)
-    g = np.zeros((size, size), dtype=float)
-    c = np.zeros_like(g)
+    matrix.eliminate_zeros()
+    return matrix
+
+
+@lru_cache(maxsize=16)
+def _layout(
+    nodes: tuple[str, ...],
+    positive: str,
+    ground: str,
+    edges: tuple[tuple[str, str, bool, bool], ...],
+) -> tuple[dict[str, int], tuple[int, ...], tuple[int, ...]]:
+    """A circuit's numerical values can change without changing its MNA indices."""
+    networks = Networks()
+    networks.union(positive, ground)
+    used = {positive, ground}
+    for a, b, active, _ in edges:
+        if active:
+            networks.union(a, b)
+            used.update((a, b))
+    powered = networks.find(positive)
+    names = sorted(
+        node for node in nodes if node != ground and node in used and networks.find(node) == powered
+    )
+    parts = tuple(
+        i for i, (a, _, active, _) in enumerate(edges) if active and networks.find(a) == powered
+    )
+    return {node: i for i, node in enumerate(names)}, parts, tuple(i for i in parts if edges[i][3])
+
+
+def assemble(snapshot: CircuitSnapshot, *, allow_sparse: bool = False) -> MNASystem:
+    edges = tuple(
+        (p.node_a, p.node_b, stamps(p), has_branch_current(p)) for p in snapshot.components
+    )
+    indices, active, aux = _layout(
+        snapshot.nodes, snapshot.source.node_a, snapshot.source.node_b, edges
+    )
+    node_indices = indices.copy()
+    parts = (snapshot.components[i] for i in active)
+    branch_parts = (snapshot.components[i] for i in aux)
+    source_index = len(node_indices)
+    size = source_index + 1 + len(aux)
+    sparse = allow_sparse and size >= SPARSE_THRESHOLD
+    g: Any = defaultdict(float) if sparse else np.zeros((size, size), dtype=float)
+    c: Any = defaultdict(float) if sparse else np.zeros_like(g)
     source_vector = np.zeros(size, dtype=float)
     component_aux_indices: dict[str, int] = {}
 
@@ -149,10 +178,12 @@ def assemble(snapshot: CircuitSnapshot) -> MNASystem:
             next_aux += 1
 
     unknowns = (
-        tuple(node_names)
+        tuple(node_indices)
         + (f"I({snapshot.source.id})",)
         + tuple(f"I({component.id})" for component in branch_parts)
     )
+    if sparse:
+        g, c = _compressed(g, size), _compressed(c, size)
     return MNASystem(
         g,
         c,

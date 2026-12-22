@@ -23,7 +23,11 @@ hiddenimports = ["circuitcanvas.examples", "circuitcanvas.resources"]
 a = Analysis(  # noqa: F821
     ["run_circuitcanvas.py"],
     pathex=["src"],
-    binaries=[],
+    binaries=[
+        (str(path), "circuitcanvas/solver")
+        for path in (ROOT / "src/circuitcanvas/solver").glob("_transient.*")
+        if path.suffix in {".dll", ".dylib", ".so"}
+    ],
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

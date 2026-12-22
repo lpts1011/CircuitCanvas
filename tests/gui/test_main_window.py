@@ -523,3 +523,23 @@ def test_a_component_bypassed_by_a_wire_is_explained(qtbot) -> None:
     window.scene.select_only(capacitor)
     window.delete_action.trigger()
     qtbot.waitUntil(lambda: window.view.banner.isHidden(), timeout=2000)
+
+
+def test_adaptive_menu_and_input_delays(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.add_component("resistor")
+    window.add_component("capacitor")
+    assert window.controller.timer.interval() == 0
+    window._source_changed(8)
+    assert window.controller.timer.interval() == 80
+    window._end_source_edit()
+    assert window.controller.timer.interval() == 0
+    window._adjust_value("R1", 100, 1)
+    assert window.controller.timer.interval() == 16
+    window.adaptive_action.trigger()
+    qtbot.waitUntil(lambda: window.current_result is not None, timeout=3000)
+    assert window.circuit.settings.adaptive
+    assert window.playback._times is window.current_result.time
+    window.undo()
+    assert not window.adaptive_action.isChecked()

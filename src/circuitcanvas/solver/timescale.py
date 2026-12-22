@@ -27,10 +27,15 @@ _NICE_MANTISSAS = (1.0, 2.0, 2.5, 5.0, 10.0)
 
 def natural_frequencies(system: MNASystem) -> np.ndarray:
     """Finite natural frequencies λ of ``C x' + G x = 0`` (modes ``x = v·e^{λt}``)."""
-    if system.c.size == 0 or not np.any(system.c):
+    if system.c.size == 0:
         return np.array([], dtype=complex)
     try:
-        alpha_beta = eigvals(system.g, -system.c, homogeneous_eigvals=True)
+        # Automatic span needs all modes, including the fastest and slowest.
+        g = system.g if isinstance(system.g, np.ndarray) else system.g.toarray()
+        c = system.c if isinstance(system.c, np.ndarray) else system.c.toarray()
+        if not np.any(c):
+            return np.array([], dtype=complex)
+        alpha_beta = eigvals(g, -c, homogeneous_eigvals=True)
     except (LinAlgError, ValueError):
         return np.array([], dtype=complex)
     alpha, beta = alpha_beta
