@@ -105,7 +105,11 @@ def _edges(snapshot: CircuitSnapshot, result: SimulationResult, index: int) -> l
 def _kcl_lines(snapshot: CircuitSnapshot, edges: list[_Edge]) -> tuple[EquationLine, ...]:
     lines: list[EquationLine] = []
     ground = snapshot.source.node_b
-    for number, node in enumerate((node for node in snapshot.nodes if node != ground), start=1):
+    # A spare ring of wire that touches neither the battery nor a component has no
+    # current law worth stating ("0 = 0"); the solver leaves it out too.
+    touched = {node for edge in edges for node in (edge.node_a, edge.node_b)}
+    nodes = (node for node in snapshot.nodes if node != ground and node in touched)
+    for number, node in enumerate(nodes, start=1):
         signed_edges: list[tuple[int, _Edge]] = []
         for edge in edges:
             if edge.node_a == node:

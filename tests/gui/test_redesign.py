@@ -69,7 +69,7 @@ def test_problem_is_explained_on_the_canvas_and_the_component_outlined(qtbot) ->
     _solved(qtbot, window)
 
     loose = window.scene.insert_component_at("inductor", QPointF(560.0, 640.0))
-    qtbot.waitUntil(lambda: window.current_result is None, timeout=3000)
+    qtbot.waitUntil(lambda: not window.view.banner.isHidden(), timeout=3000)
 
     assert not window.view.banner.isHidden()
     assert loose in window.view.banner_label.text()

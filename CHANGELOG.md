@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A part dropped on a wire's end (beside the battery, at a corner or a junction) now sits
+  where it fits whole, with bare wire on both sides, instead of covering the battery or
+  sticking out past the corner. Where a wire has no room, the part stays loose beside it,
+  and only a wire with room lights up while you drag.
+- After an edit, the readings, status and graph of the old circuit are no longer shown as
+  if they belonged to the new one: readings show "—", the status says "Recalculating…",
+  the graph is dimmed and playback stops until the edited circuit is solved.
+- A spare ring of wire no longer adds an empty "0 = 0" current law to Kirchhoff's laws.
+- Parts added after deleting every wire no longer overlap each other, and the status names
+  them as unconnected instead of saying the loop is open.
+- The graph's numbers have a row of their own and fit on a 1024 × 700 screen; the plots
+  are taller there and always label 0 on the vertical axis.
+- "Final voltage" is now "Voltage at end": a ringing circuit's automatic span is shortened
+  to keep the oscillation visible, so the end of the span need not be the steady state.
+  The Auto tooltip, help, README and mathematics notes say so.
+
 ## 0.4.2
 
 Fixes for crashes and wrong results that ordinary exploration could reach. This is the first

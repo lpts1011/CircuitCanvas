@@ -79,6 +79,13 @@ Lossless oscillations (purely imaginary λ) never settle, so the span then cover
 \(2\pi / |\operatorname{Im}\lambda|\). A purely resistive circuit has no finite λ and keeps the
 configured span.
 
+A lightly damped circuit can ring for far longer than the 1000 samples of a run can
+resolve. Then the span is shortened to at most \(T_{\min} \cdot 999 / 25\), where
+\(T_{\min} = 2\pi / \max |\operatorname{Im}\lambda|\) is the fastest period, so every period
+still gets about 25 samples (but never below five such periods). The response has then
+not settled at the end of the span: the last sample is the state *at the end of the span*,
+not the steady state. Type a longer span to watch the oscillation die away.
+
 ## Reported quantities
 
 Voltage is defined from each component's `node_a` to `node_b`. Current follows the same passive reference direction.

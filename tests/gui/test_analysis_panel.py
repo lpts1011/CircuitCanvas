@@ -66,3 +66,37 @@ def test_placeholder_replaces_stale_graphs(qtbot) -> None:
 
     assert panel.showing_placeholder
     assert panel.voltage_curve.getData()[0] is None or len(panel.voltage_curve.getData()[0]) == 0
+
+
+def test_vertical_axis_keeps_zero_off_the_edge_and_metrics_say_at_end(qtbot) -> None:
+    panel = AnalysisPanel()
+    qtbot.addWidget(panel)
+    time = np.linspace(0.0, 0.01, 5)
+    branch = BranchResult(
+        voltage=np.linspace(0.0, 10.0, 5),
+        current=np.linspace(0.1, 0.0, 5),
+        power=np.zeros(5),
+        energy=np.zeros(5),
+    )
+
+    panel.set_branch("C1", time, branch)
+
+    low, high = panel.voltage_plot.viewRange()[1]
+    assert low < -1.0 and high > 11.0
+    assert "Voltage at end 10 V" in panel.metrics.text()
+    assert "Final" not in panel.metrics.text()
+
+
+def test_stale_graphs_are_dimmed_until_new_data_arrives(qtbot) -> None:
+    panel = AnalysisPanel()
+    qtbot.addWidget(panel)
+    time = np.linspace(0.0, 0.01, 5)
+    zeros = np.zeros(5)
+    panel.set_branch("R1", time, BranchResult(zeros, zeros, zeros, zeros))
+
+    panel.set_stale("Recalculating…")
+
+    assert panel.is_stale
+    assert panel.metrics.text() == "Recalculating…"
+    panel.set_branch("R1", time, BranchResult(zeros, zeros, zeros, zeros))
+    assert not panel.is_stale

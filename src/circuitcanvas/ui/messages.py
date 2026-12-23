@@ -42,11 +42,11 @@ def describe(diagnostic: Diagnostic, *, has_components: bool) -> Problem:
             "Delete that wire, or drop a component onto it.",
         )
     if code == "dangling-terminal":
-        verb = "has an end" if len(ids) == 1 else "have ends"
+        verb = "has an end that isn't" if len(ids) == 1 else "have ends that aren't"
         pronoun = "it" if len(ids) == 1 else "them"
         return Problem(
             "problem",
-            f"{_names(ids)} {verb} that isn't connected. Drag {pronoun} onto a wire to "
+            f"{_names(ids)} {verb} connected. Drag {pronoun} onto a wire to "
             f"put {pronoun} in the circuit, or drag from an orange dot to another dot.",
             ids,
         )
