@@ -45,7 +45,8 @@ def natural_frequencies(system: MNASystem) -> np.ndarray:
     frequencies = np.asarray(alpha[finite] / beta[finite], dtype=complex)
     # The infinite ones belong to equations without a time scale. Rounding can turn such
     # a one into a huge finite number, which would shrink the time span to nothing.
-    return frequencies[np.argsort(np.abs(frequencies), kind="stable")][: system.modes]
+    order = np.argsort(np.abs(frequencies), kind="stable")
+    return np.asarray(frequencies[order[: system.modes]], dtype=complex)
 
 
 def _decay_rates(frequencies: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
