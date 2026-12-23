@@ -18,6 +18,8 @@ class BranchResult:
     current: FloatArray
     power: FloatArray
     energy: FloatArray
+    #: dv/dt of a capacitor or di/dt of an inductor; None for every other part.
+    rate: FloatArray | None = None
 
 
 @dataclass(frozen=True, slots=True)
