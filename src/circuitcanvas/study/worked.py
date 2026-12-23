@@ -3,8 +3,9 @@
 Resistors are combined in series and parallel until one loop is left, then the
 answer is carried back out to every part. A circuit that does not reduce (a bridge,
 or batteries in different branches) goes through the node-voltage method. One
-capacitor or inductor adds its time constant and formula; a series RLC loop adds
-its damping.
+capacitor or inductor (or several that act as one) adds its time constant and
+formula; a series RLC loop adds its damping. When a switch flips part-way through,
+each part of the run is solved in turn, starting from what the last one left.
 
 The matrix solver works out the same final values independently. If the two ever
 disagree, no steps are shown at all: a wrong explanation is worse than none.
@@ -13,7 +14,8 @@ disagree, no steps are shown at all: a wrong explanation is worse than none.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -28,12 +30,17 @@ from circuitcanvas.domain.components import (
     Resistor,
     Switch,
     Voltmeter,
+    flip_time,
 )
+from circuitcanvas.domain.phases import Phase, phases
 from circuitcanvas.formatting import format_component_value, format_si
+from circuitcanvas.solver.mna import assemble
 from circuitcanvas.solver.steady import Reading, SteadyState, steady_state
+from circuitcanvas.solver.timescale import natural_frequencies
 from circuitcanvas.solver.validation import Networks, validate
 
 from .reduction import Branch, reduce_branches, touching
+from .storage import Combined, combine_storage
 
 MAIN = "V1"
 
@@ -63,7 +70,7 @@ class WorkedSolution:
     rows: tuple[PartRow, ...]
     #: Resistance the battery sees, when the circuit reduces to one.
     equivalent_resistance: float | None
-    #: Set for a circuit with one capacitor or inductor.
+    #: Set for a circuit with one capacitor or inductor, or several that act as one.
     time_constant: float | None
     #: True when nothing in the circuit stores energy, so nothing changes with time.
     resistive: bool
@@ -79,6 +86,12 @@ def volts(value: float) -> str:
 
 def amps(value: float) -> str:
     return format_si(abs(value), "A")
+
+
+def signed(value: float, unit: str) -> str:
+    """Like ``volts`` and ``amps``, but with a true minus sign for the other direction."""
+    text = format_si(abs(value), unit, zero_below=1e-9 if unit == "V" else 1e-12)
+    return f"−{text}" if value < 0.0 and not text.startswith("0 ") else text
 
 
 def names(ids: tuple[str, ...] | list[str]) -> str:
@@ -455,15 +468,31 @@ def _final_steps(snapshot: CircuitSnapshot) -> tuple[list[Step], _Answers] | Non
     for branch in reversed(state.made):
         if id(branch) in needed:
             needed.update(id(child) for child, _ in branch.children)
-    if dead:
+    shorted = tuple(
+        name for branch in state.dead if branch.a == branch.b for name in branch.parts()
+    )
+    if shorted:
+        one = len(shorted) == 1
+        steps.append(
+            Step(
+                f"Leave out what is shorted: {names(shorted)}",
+                (
+                    f"A path without resistance joins {'its' if one else 'their'} two ends. All "
+                    f"the current goes that way and none through {'it' if one else 'them'}.",
+                ),
+                shorted,
+            )
+        )
+    stranded = tuple(name for name in dead if name not in shorted)
+    if stranded:
         steps.append(
             Step(
                 "Leave out the dead ends",
                 (
-                    f"{names(dead)}: current can go in but not come out, so there is none, "
-                    "and no voltage across " + ("it." if len(dead) == 1 else "them."),
+                    f"{names(stranded)}: current can go in but not come out, so there is none, "
+                    "and no voltage across " + ("it." if len(stranded) == 1 else "them."),
                 ),
-                dead,
+                stranded,
             )
         )
     steps += [_combine_step(branch) for branch in state.made if id(branch) in needed]
@@ -530,10 +559,18 @@ def _agrees(snapshot: CircuitSnapshot, answers: _Answers, final: SteadyState) ->
 
 
 def _seen_by(snapshot: CircuitSnapshot, part: Component) -> tuple[Step, float] | None:
-    """The resistance a capacitor or inductor sees with every battery replaced by a wire."""
+    """The resistance a capacitor or inductor sees with every battery replaced by a wire.
+
+    None when it sees no resistance (a wire) or no way round at all (a gap).
+    """
     branches, joined = _final_branches(snapshot, gone=part.id, without_batteries=True)
     a, b = joined.find(part.node_a), joined.find(part.node_b)
     if a == b:
+        return None
+    linked = Networks()
+    for branch in branches:
+        linked.union(branch.a, branch.b)
+    if linked.find(a) != linked.find(b):
         return None
     state = reduce_branches([branch for branch in branches if branch.a != branch.b], (a, b))
     across = [branch for branch in state.branches if {branch.a, branch.b} == {a, b}]
@@ -584,7 +621,8 @@ def _seen_by(snapshot: CircuitSnapshot, part: Component) -> tuple[Step, float] |
 
 
 def time_constant(snapshot: CircuitSnapshot) -> float | None:
-    """τ of a circuit with exactly one capacitor or inductor."""
+    """τ of a circuit with one capacitor or inductor, or several that act as one."""
+    snapshot, _ = combine_storage(snapshot)
     storage = [part for part in snapshot.components if isinstance(part, Capacitor | Inductor)]
     if len(storage) != 1:
         return None
@@ -599,6 +637,115 @@ def time_constant(snapshot: CircuitSnapshot) -> float | None:
 
 def _seconds(value: float) -> str:
     return format_si(value, "s", zero_below=0.0)
+
+
+def _plain(name: str) -> str:
+    """A part's name inside a subscript, where "C_a" would show its underscore."""
+    return name.replace("_", "")
+
+
+def _matches_a_mode(snapshot: CircuitSnapshot, tau: float) -> bool:
+    """Whether the matrix equations have this time constant too."""
+    frequencies = natural_frequencies(assemble(snapshot, isolated=True))
+    if frequencies.size == 0:
+        return True  # Too fast beside everything else to be told apart from instant.
+    return any(math.isclose(-value.real * tau, 1.0, rel_tol=1e-4) for value in frequencies)
+
+
+def _combined_steps(made: tuple[Combined, ...]) -> list[Step]:
+    """How several capacitors or inductors become one."""
+    steps = []
+    for item in made:
+        capacitors = isinstance(item.whole, Capacitor)
+        unit = "F" if capacitors else "H"
+        ids = [part.id for part in item.parts]
+        values = [format_si(part.value, unit) for part in item.parts]
+        total = format_si(item.whole.value, unit)
+        if (item.how == "parallel") == capacitors:
+            rule = (
+                f"{item.whole.id} = {' + '.join(ids)}",
+                f"{item.whole.id} = {' + '.join(values)} = {total}",
+            )
+        else:
+            rule = (
+                f"1/{item.whole.id} = {' + '.join(f'1/{name}' for name in ids)}",
+                f"1/{item.whole.id} = {' + '.join(f'1/{value}' for value in values)}"
+                f", so {item.whole.id} = {total}",
+            )
+        why = {
+            (True, "series"): "are in series: the same current charges each, so they hold the "
+            "same charge and their voltages add.",
+            (True, "parallel"): "join the same two points: they have the same voltage and their "
+            "charges add.",
+            (False, "series"): "are in series: the same current goes through each, so their "
+            "voltages add.",
+            (False, "parallel"): "join the same two points: they have the same voltage and "
+            "their currents add.",
+        }[capacitors, item.how]
+        steps.append(
+            Step(
+                f"Combine {names(ids)} in {item.how}",
+                (f"{names(ids)} {why}", *rule),
+                tuple(ids),
+            )
+        )
+    return steps
+
+
+def _shared_steps(made: tuple[Combined, ...], final: SteadyState) -> list[Step]:
+    """Back from the combined part to the voltage or current of each real one."""
+    # The voltage across, and current through, every combination on the way.
+    across = {name: abs(reading.voltage) for name, reading in final.parts.items()}
+    through = {name: abs(reading.current) for name, reading in final.parts.items()}
+    for item in made:
+        volts_, amps_ = ([kept[part.id] for part in item.parts] for kept in (across, through))
+        series = item.how == "series"
+        across[item.whole.id] = sum(volts_) if series else volts_[0]
+        through[item.whole.id] = amps_[0] if series else sum(amps_)
+    steps = []
+    for item in reversed(made):
+        whole = item.whole
+        ids = [part.id for part in item.parts]
+        if isinstance(whole, Capacitor) and item.how == "series":
+            charge = whole.capacitance * across[whole.id]
+            lines = [
+                "Each holds the same charge, so the smallest takes the largest voltage.",
+                f"Q = {whole.id} · V = {format_si(whole.value, 'F')} · "
+                f"{volts(across[whole.id])} = {format_si(charge, 'C')}",
+                *(
+                    f"V_{_plain(part.id)} = Q / {part.id} = {volts(charge / part.value)}"
+                    for part in item.parts
+                ),
+            ]
+        elif isinstance(whole, Inductor) and item.how == "parallel":
+            total = through[whole.id]
+            lines = [
+                "Each has the same voltage, so the smallest takes the largest current.",
+                *(
+                    f"I_{_plain(part.id)} = {amps(total)} · {whole.id} / {part.id} = "
+                    f"{amps(total * whole.value / part.value)}"
+                    for part in item.parts
+                ),
+            ]
+        else:
+            continue  # The same voltage (or current) for each: nothing to share out.
+        steps.append(Step(f"Go back into {names(ids)}", tuple(lines), tuple(ids)))
+    return steps
+
+
+def _real_parts(steps: list[Step], made: tuple[Combined, ...]) -> list[Step]:
+    """Outline the parts on the canvas, not the combined ones that only exist on paper."""
+    members = {item.whole.id: item.parts for item in made}
+
+    def real(name: str) -> tuple[str, ...]:
+        if name not in members:
+            return (name,)
+        return tuple(inner for part in members[name] for inner in real(part.id))
+
+    return [
+        replace(step, component_ids=tuple(x for name in step.component_ids for x in real(name)))
+        for step in steps
+    ]
 
 
 def _one_storage(
@@ -616,7 +763,7 @@ def _one_storage(
             f"τ = R_eq · C = {ohms(resistance)} · {format_si(part.capacitance, 'F')}"
             f" = {_seconds(tau)}"
         )
-        rising, falling, unit = f"v_{part.id}", f"i_{part.id}", "V"
+        rising, falling, unit = f"v_{_plain(part.id)}", f"i_{_plain(part.id)}", "V"
         beginning = f"{part.id} starts empty (0 V), like a wire, and ends at {goal}."
         level = abs(end.voltage)
     else:
@@ -625,7 +772,7 @@ def _one_storage(
             f"τ = L / R_eq = {format_si(part.inductance, 'H')} / {ohms(resistance)}"
             f" = {_seconds(tau)}"
         )
-        rising, falling, unit = f"i_{part.id}", f"v_{part.id}", "A"
+        rising, falling, unit = f"i_{_plain(part.id)}", f"v_{_plain(part.id)}", "A"
         beginning = f"{part.id} starts with no current, like a gap, and ends at {goal}."
         level = abs(end.current)
     if level < 1e-12:
@@ -685,7 +832,7 @@ def _series_rlc(
             (capacitor.id, inductor.id, *ids),
         )
     ]
-    voltage, name = volts(total), f"v_{capacitor.id}"
+    voltage, name = volts(total), f"v_{_plain(capacitor.id)}"
     if math.isclose(damping, natural, rel_tol=1e-6):
         lines = [
             "α = ω₀: critically damped. It settles as fast as it can without overshooting.",
@@ -735,7 +882,7 @@ def _rows(snapshot: CircuitSnapshot, final: SteadyState) -> tuple[PartRow, ...]:
         *(
             row(
                 part.id,
-                format_component_value(part.kind.value, part.value),
+                format_component_value(part.kind.value, part.value, flip_time(part)),
                 final.parts[part.id],
                 part,
             )
@@ -769,6 +916,9 @@ def solve_by_hand(snapshot: CircuitSnapshot) -> WorkedSolution | None:
     """The worked solution of a complete circuit, or None when there is no sound one."""
     if validate(snapshot):
         return None
+    stages = phases(snapshot)
+    if len(stages) > 1:
+        return _solve_in_parts(snapshot, stages)
     final = steady_state(snapshot)
     if final is None:
         return None
@@ -801,16 +951,177 @@ def solve_by_hand(snapshot: CircuitSnapshot) -> WorkedSolution | None:
                 tuple(part.id for part in storage),
             )
         )
-    if len(storage) == 1:
-        extra = _one_storage(snapshot, storage[0], final)
-        if extra is not None:
-            steps += extra[0]
-            tau = extra[1]
-    elif len(storage) == 2:
-        capacitors = [part for part in storage if isinstance(part, Capacitor)]
-        inductors = [part for part in storage if isinstance(part, Inductor)]
+    simpler, made = combine_storage(snapshot) if storage else (snapshot, ())
+    left = [part for part in simpler.components if isinstance(part, Capacitor | Inductor)]
+    settled = steady_state(simpler) if made else final
+    more: list[Step] = []
+    if len(left) == 1 and settled is not None:
+        extra = _one_storage(simpler, left[0], settled)
+        if extra is not None and _matches_a_mode(snapshot, extra[1]):
+            more, tau = extra
+    elif len(left) == 2:
+        capacitors = [part for part in left if isinstance(part, Capacitor)]
+        inductors = [part for part in left if isinstance(part, Inductor)]
         if capacitors and inductors:
-            steps += _series_rlc(snapshot, capacitors[0], inductors[0]) or []
+            more = _series_rlc(simpler, capacitors[0], inductors[0]) or []
+    if more:
+        steps += _real_parts([*_combined_steps(made), *more, *_shared_steps(made, final)], made)
     return WorkedSolution(
         tuple(steps), _rows(snapshot, final), answers.equivalent, tau, not storage
     )
+
+
+# ----- A switch that flips part-way through ---------------------------------------------
+
+
+def _span_title(number: int, stages: tuple[Phase, ...]) -> str:
+    stage = stages[number]
+    if number == 0:
+        when = f"until {_seconds(stages[1].start)}"
+    elif number + 1 < len(stages):
+        when = f"from {_seconds(stage.start)} to {_seconds(stages[number + 1].start)}"
+    else:
+        when = f"from {_seconds(stage.start)} on"
+    timed = {name for later in stages for name in later.flipped}
+    switches = ", ".join(
+        f"{part.id} {'closed' if part.closed else 'open'}"
+        for part in stage.snapshot.components
+        if isinstance(part, Switch) and part.id in timed
+    )
+    return f"Part {number + 1}: {when}, {switches}"
+
+
+@dataclass(frozen=True, slots=True)
+class _Course:
+    """How a stored voltage or current moves during one part of the run."""
+
+    steps: list[Step]
+    #: Its value a given time after that part began.
+    after: Callable[[float], float]
+
+
+def _course(
+    circuit: CircuitSnapshot, part: Capacitor | Inductor, start: float, end: float, first: bool
+) -> _Course | None:
+    """From its value at the start of this part of the run towards its final value."""
+    capacitor = isinstance(part, Capacitor)
+    unit, other_unit = ("V", "A") if capacitor else ("A", "V")
+    symbol, other = ("v", "i") if capacitor else ("i", "v")
+    symbol, other = f"{symbol}_{part.id}", f"{other}_{part.id}"
+    scale = max(abs(start), abs(end), 1e-12)
+    if abs(start - end) <= 1e-6 * scale:
+        lines: tuple[str, ...] = (
+            f"It is already where it is heading, so {symbol} stays at {signed(end, unit)}.",
+        )
+        return _Course([Step(f"{part.id} does not change", lines, (part.id,))], lambda _t: end)
+    seen = _seen_by(circuit, part)
+    if seen is None:
+        # No resistance in the way (or nothing to carry an inductor's current): at once.
+        reason = (
+            "Nothing but wires and batteries joins its ends, so it takes its final voltage at once."
+            if capacitor
+            else "Nothing is left to carry its current, so it stops at once. (With a real "
+            "inductor the switch would spark.)"
+        )
+        lines = (reason, f"{symbol} = {signed(end, unit)}")
+        return _Course([Step(f"{part.id} changes at once", lines, (part.id,))], lambda _t: end)
+    step, resistance = seen
+    if isinstance(part, Capacitor):
+        tau = resistance * part.capacitance
+        constant = f"τ = R_eq · C = {ohms(resistance)} · {format_si(part.capacitance, 'F')}"
+        opposite = (end - start) / resistance
+    else:
+        tau = part.inductance / resistance
+        constant = f"τ = L / R_eq = {format_si(part.inductance, 'H')} / {ohms(resistance)}"
+        opposite = (end - start) * resistance
+    if not _matches_a_mode(circuit, tau):
+        return None
+    clock = "t" if first else "t′"
+    fading = f"e^(−{clock}/{_seconds(tau)})"
+    if abs(start) <= 1e-9 * scale:
+        curve = f"{signed(end, unit)} · (1 − {fading})"
+    elif abs(end) <= 1e-9 * scale:
+        curve = f"{signed(start, unit)} · {fading}"
+    else:
+        sign = "+" if start > end else "−"
+        curve = f"{signed(end, unit)} {sign} {signed(abs(start - end), unit)} · {fading}"
+    lines = (
+        ("" if first else "A capacitor's voltage" if capacitor else "An inductor's current")
+        + ("" if first else " cannot jump, so ")
+        + f"{part.id} goes from {signed(start, unit)} towards {signed(end, unit)}.",
+        *(() if first else ("t′ is the time since the switch flipped.",)),
+        f"{symbol}({clock}) = {curve}",
+        f"{other}({clock}) = {signed(opposite, other_unit)} · {fading}",
+    )
+    return _Course(
+        [
+            step,
+            Step("Time constant", (f"{constant} = {_seconds(tau)}",), (part.id,)),
+            Step("Formula for the change over time", lines, (part.id,)),
+        ],
+        lambda elapsed: end + (start - end) * math.exp(-elapsed / tau),
+    )
+
+
+def _solve_in_parts(snapshot: CircuitSnapshot, stages: tuple[Phase, ...]) -> WorkedSolution | None:
+    """One solution after another, each starting from what the last one left stored."""
+    storage = [part for part in snapshot.components if isinstance(part, Capacitor | Inductor)]
+    if len(storage) > 1:
+        return None
+    part = storage[0] if storage else None
+    held = 0.0
+    steps: list[Step] = []
+    final: SteadyState | None = None
+    for number, stage in enumerate(stages):
+        circuit = stage.snapshot
+        stored = {part.id: held} if part is not None else {}
+        final = steady_state(circuit, stored=stored if number else None)
+        worked = _final_steps(circuit)
+        if final is None or worked is None or not _agrees(circuit, worked[1], final):
+            return None
+        if part is None:
+            opening = "Nothing here stores energy, so it all settles at once."
+        elif isinstance(part, Capacitor):
+            opening = (
+                f"{part.id} has {signed(held, 'V')} across it."
+                if number
+                else f"{part.id} starts empty (0 V)."
+            )
+        else:
+            opening = (
+                f"{part.id} carries {signed(held, 'A')}."
+                if number
+                else f"{part.id} starts with no current."
+            )
+        heading = f"{stage.cause}. {opening}" if stage.flipped else opening
+        steps.append(Step(_span_title(number, stages), (heading,), stage.flipped))
+        for step in worked[0]:
+            towards = step.title.startswith("Final values")
+            steps.append(replace(step, title="Where it is heading") if towards else step)
+        check = _power_check(circuit, final)
+        if check is not None:
+            steps.append(check)
+        if part is None:
+            continue
+        reading = final.parts[part.id]
+        end = reading.voltage if isinstance(part, Capacitor) else reading.current
+        course = _course(circuit, part, held, end, first=number == 0)
+        if course is None:
+            return None
+        steps += course.steps
+        if number + 1 < len(stages):
+            elapsed = stages[number + 1].start - stage.start
+            held = course.after(elapsed)
+            symbol, unit = ("v", "V") if isinstance(part, Capacitor) else ("i", "A")
+            steps.append(
+                Step(
+                    f"What {part.id} has reached at {_seconds(stages[number + 1].start)}",
+                    (
+                        f"Put {_seconds(elapsed)} into the formula: "
+                        f"{symbol}_{part.id} = {signed(held, unit)}",
+                    ),
+                    (part.id,),
+                )
+            )
+    assert final is not None
+    return WorkedSolution(tuple(steps), _rows(snapshot, final), None, None, False)

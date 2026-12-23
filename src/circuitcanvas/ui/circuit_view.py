@@ -159,7 +159,10 @@ class CircuitView(QGraphicsView):
         for item in items[1:]:
             bounds = bounds.united(item.sceneBoundingRect())
         visible = self.mapToScene(self.viewport().rect()).boundingRect()
-        if not visible.contains(bounds):
+        covered = not self.banner.isHidden() and self.mapFromScene(
+            bounds
+        ).boundingRect().intersects(self.banner.geometry())
+        if covered or not visible.contains(bounds):
             # Show the whole circuit so the problem is seen in context.
             self.fit_circuit()
 

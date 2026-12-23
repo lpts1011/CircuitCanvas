@@ -38,7 +38,7 @@ def test_circuit_round_trip_preserves_topology_values_and_layout(tmp_path) -> No
 def test_schema_version_error_is_explicit() -> None:
     with pytest.raises(CircuitFileError, match="newer version of CircuitCanvas"):
         circuit_from_dict({"schema_version": 99})
-    with pytest.raises(CircuitFileError, match="version 0.*versions 1 to 3"):
+    with pytest.raises(CircuitFileError, match="version 0.*versions 1 to 4"):
         circuit_from_dict({"schema_version": 0})
 
 
@@ -155,3 +155,31 @@ def test_a_file_that_is_not_a_circuit_is_reported_not_raised(tmp_path, data: byt
 
     with pytest.raises(CircuitFileError):
         load_circuit(path)
+
+
+def test_a_timed_switch_survives_a_round_trip_and_needs_the_new_version(tmp_path) -> None:
+    circuit = Circuit.starter_loop()
+    stack = CircuitCommandStack(circuit)
+    name = stack.insert_component_on_wire("W2", ComponentKind.SWITCH, 1.0, (980.0, 360.0), 90)
+    assert circuit_to_dict(circuit)["schema_version"] == 3
+
+    stack.set_switch_time(name, 0.05)
+    path = tmp_path / "timed.circuitcanvas"
+    save_circuit(path, circuit)
+
+    assert circuit_to_dict(circuit)["schema_version"] == 4
+    assert load_circuit(path).components[name].flips_at == 0.05
+    stack.undo()
+    assert circuit.components[name].flips_at is None
+
+
+def test_a_senseless_flip_time_is_reported() -> None:
+    circuit = Circuit.starter_loop()
+    CircuitCommandStack(circuit).insert_component_on_wire(
+        "W2", ComponentKind.SWITCH, 1.0, (980.0, 360.0), 90
+    )
+    payload = circuit_to_dict(circuit)
+    payload["components"][0]["flips_at"] = -1
+
+    with pytest.raises(CircuitFileError):
+        circuit_from_dict(payload)

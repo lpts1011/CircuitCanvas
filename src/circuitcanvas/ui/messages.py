@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from circuitcanvas.domain.circuit import CircuitSnapshot
 from circuitcanvas.domain.components import Switch
+from circuitcanvas.domain.phases import flip_times, phases
 from circuitcanvas.solver.validation import Diagnostic, blocking_parts, bypassing_ammeters
 
 
@@ -28,6 +29,13 @@ def _names(ids: tuple[str, ...]) -> str:
 
 def describe(diagnostic: Diagnostic, *, has_components: bool) -> Problem:
     """Turn a solver diagnostic into a sentence that says what to do next."""
+    problem = _describe(diagnostic, has_components=has_components)
+    if not diagnostic.after:
+        return problem
+    return replace(problem, text=f"Once {diagnostic.after}: {problem.text}")
+
+
+def _describe(diagnostic: Diagnostic, *, has_components: bool) -> Problem:
     ids = tuple(item for item in diagnostic.component_ids if item != "V1")
     code = diagnostic.code
     if code == "source-short" and not has_components:
@@ -72,7 +80,9 @@ def describe(diagnostic: Diagnostic, *, has_components: bool) -> Problem:
             ids,
         )
     if code == "source-loop":
-        return Problem("problem", _describe_source_loop(diagnostic.component_ids), ids)
+        return Problem(
+            "problem", _describe_source_loop(diagnostic.component_ids, bool(diagnostic.after)), ids
+        )
     if code == "floating-subcircuit":
         verb = "isn't" if len(ids) == 1 else "aren't"
         return Problem(
@@ -98,7 +108,7 @@ def describe_bypassed(component_ids: tuple[str, ...]) -> str:
     )
 
 
-def _describe_source_loop(component_ids: tuple[str, ...]) -> str:
+def _describe_source_loop(component_ids: tuple[str, ...], timed: bool) -> str:
     """Explain a loop of batteries, ammeters and closed switches with nothing else in it."""
     ammeters = tuple(item for item in component_ids if item.startswith("A"))
     switches = tuple(item for item in component_ids if item.startswith("S"))
@@ -112,7 +122,9 @@ def _describe_source_loop(component_ids: tuple[str, ...]) -> str:
     if batteries and switches:
         return (
             f"Closing {_names(switches)} joins a battery's ends with nothing in between: "
-            "a short circuit. Open the switch, or put a part in series with it."
+            "a short circuit. "
+            + ("Put" if timed else "Open the switch, or put")
+            + " a part in series with it."
         )
     if len(batteries) > 1:
         return (
@@ -162,12 +174,16 @@ def describe_bypassing_ammeters(ammeters: tuple[str, ...], shorted: tuple[str, .
 def describe_zero_readings(snapshot: CircuitSnapshot) -> str:
     """Why parts of a solved circuit read zero, or "" when nothing needs explaining."""
     notes = []
+    timed = bool(flip_times(snapshot))
+    snapshot = phases(snapshot)[0].snapshot
     ammeters, shorted = bypassing_ammeters(snapshot)
     if ammeters:
         notes.append(describe_bypassing_ammeters(ammeters, shorted))
     bypassed = tuple(part.id for part in snapshot.components if part.node_a == part.node_b)
     if bypassed:
         notes.append(describe_bypassed(bypassed))
+    if timed:
+        return " ".join(notes)  # What its switches do changes during the run.
     open_switches = tuple(
         part.id for part in snapshot.components if isinstance(part, Switch) and not part.closed
     )
