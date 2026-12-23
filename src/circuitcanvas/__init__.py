@@ -1,3 +1,3 @@
-"""CircuitCanvas interactive RLC simulator."""
+"""CircuitCanvas: type or draw a circuit, get the answer with its working."""
 
-__version__ = "0.4.2"
+__version__ = "0.5.0"

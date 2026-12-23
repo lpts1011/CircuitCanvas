@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from circuitcanvas.ui.formatting import format_component_value, format_si
+from circuitcanvas.formatting import format_component_value, format_si
 
 
 @pytest.mark.parametrize(

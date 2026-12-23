@@ -6,7 +6,7 @@ from circuitcanvas.commands.circuit_commands import insert_series
 from circuitcanvas.domain.circuit import Circuit, SimulationSettings
 from circuitcanvas.domain.components import ComponentKind
 from circuitcanvas.solver.mna import assemble
-from circuitcanvas.solver.timescale import estimate_time_span, natural_frequencies, nice_ceil
+from circuitcanvas.solver.timescale import natural_frequencies, nice_ceil, time_span_estimate
 from circuitcanvas.solver.transient import simulate
 
 
@@ -20,7 +20,8 @@ def _series(*parts: tuple[ComponentKind, float], auto: bool = True) -> Circuit:
 
 
 def _span(circuit: Circuit) -> float | None:
-    return estimate_time_span(assemble(circuit.snapshot()))
+    estimate = time_span_estimate(assemble(circuit.snapshot()))
+    return None if estimate is None else estimate[0]
 
 
 @pytest.mark.parametrize(
@@ -126,7 +127,7 @@ def test_slow_mode_beside_a_much_faster_one_still_sets_the_span() -> None:
         ("x", "y"),
     )
 
-    assert estimate_time_span(system) == pytest.approx(5000.0)
+    assert time_span_estimate(system) == (pytest.approx(5000.0), False)
 
 
 def test_the_estimate_says_when_ringing_shortened_the_span() -> None:

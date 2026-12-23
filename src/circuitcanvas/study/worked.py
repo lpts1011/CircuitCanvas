@@ -13,7 +13,6 @@ disagree, no steps are shown at all: a wrong explanation is worse than none.
 from __future__ import annotations
 
 import math
-from collections import defaultdict
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -30,9 +29,11 @@ from circuitcanvas.domain.components import (
     Switch,
     Voltmeter,
 )
+from circuitcanvas.formatting import format_component_value, format_si
 from circuitcanvas.solver.steady import Reading, SteadyState, steady_state
 from circuitcanvas.solver.validation import Networks, validate
-from circuitcanvas.ui.formatting import format_component_value, format_si
+
+from .reduction import Branch, reduce_branches, touching
 
 MAIN = "V1"
 
@@ -86,166 +87,7 @@ def names(ids: tuple[str, ...] | list[str]) -> str:
     return ", ".join(ids[:-1]) + " and " + ids[-1]
 
 
-# ----- The circuit as branches, and how they combine ------------------------------------
-
-
-@dataclass(slots=True, eq=False)
-class _Branch:
-    """A resistor, a combination of resistors, or a battery between two nodes."""
-
-    name: str
-    a: str
-    b: str
-    resistance: float = 0.0
-    #: A battery's voltage, a being its + end; None for a resistance.
-    emf: float | None = None
-    how: str = "part"  # "part", "series" or "parallel"
-    #: What was combined, each with +1 when it points the same way as this branch.
-    children: list[tuple[_Branch, int]] = field(default_factory=list)
-
-    def parts(self) -> tuple[str, ...]:
-        if self.how == "part":
-            return (self.name,)
-        return tuple(name for child, _ in self.children for name in child.parts())
-
-
-@dataclass(slots=True)
-class _Reduction:
-    branches: list[_Branch]
-    #: Every combination made, in order.
-    made: list[_Branch] = field(default_factory=list)
-    #: Branches no current can pass through, in the order they were dropped.
-    dead: list[_Branch] = field(default_factory=list)
-
-
-def _touching(branches: list[_Branch]) -> dict[str, list[_Branch]]:
-    at: dict[str, list[_Branch]] = defaultdict(list)
-    for branch in branches:
-        at[branch.a].append(branch)
-        at[branch.b].append(branch)
-    return at
-
-
-def _drop_dead_ends(state: _Reduction) -> bool:
-    """Remove branches with an end that leads nowhere: no current can return."""
-    dropped = False
-    while True:
-        at = _touching(state.branches)
-        dead = [
-            branch
-            for branch in state.branches
-            if branch.a == branch.b or len(at[branch.a]) == 1 or len(at[branch.b]) == 1
-        ]
-        if not dead:
-            return dropped
-        state.dead += dead
-        state.branches = [branch for branch in state.branches if branch not in dead]
-        dropped = True
-
-
-def _combine_parallel(state: _Reduction) -> bool:
-    groups: dict[frozenset[str], list[_Branch]] = defaultdict(list)
-    for branch in state.branches:
-        if branch.emf is None:
-            groups[frozenset((branch.a, branch.b))].append(branch)
-    for group in groups.values():
-        if len(group) < 2:
-            continue
-        first = group[0]
-        combined = _Branch(
-            "",
-            first.a,
-            first.b,
-            1.0 / sum(1.0 / branch.resistance for branch in group),
-            how="parallel",
-            children=[(branch, 1 if branch.a == first.a else -1) for branch in group],
-        )
-        _replace(state, group, combined)
-        return True
-    return False
-
-
-def _combine_series(state: _Reduction, ports: tuple[str, ...]) -> bool:
-    at = _touching(state.branches)
-
-    def passes(node: str) -> bool:
-        """Whether a node only joins two resistances end to end."""
-        return (
-            node not in ports
-            and len(at[node]) == 2
-            and at[node][0] is not at[node][1]
-            and all(branch.emf is None for branch in at[node])
-        )
-
-    for start in state.branches:
-        if start.emf is not None or not (passes(start.a) or passes(start.b)):
-            continue
-        # Walk back to one end of the chain, then forward collecting it.
-        branch, tail = start, start.a
-        seen = {id(start)}
-        while passes(tail):
-            other = next(item for item in at[tail] if item is not branch)
-            if id(other) in seen:
-                break
-            seen.add(id(other))
-            branch, tail = other, other.b if other.a == tail else other.a
-        chain = [(branch, 1 if branch.a == tail else -1)]
-        head = branch.b if branch.a == tail else branch.a
-        used = {id(branch)}
-        while passes(head):
-            other = next(item for item in at[head] if item is not branch)
-            if id(other) in used:
-                break
-            used.add(id(other))
-            chain.append((other, 1 if other.a == head else -1))
-            branch, head = other, other.b if other.a == head else other.a
-        if len(chain) < 2:
-            continue
-        combined = _Branch(
-            "",
-            tail,
-            head,
-            sum(item.resistance for item, _ in chain),
-            how="series",
-            children=chain,
-        )
-        _replace(state, [item for item, _ in chain], combined)
-        return True
-    return False
-
-
-def _replace(state: _Reduction, old: list[_Branch], new: _Branch) -> None:
-    position = min(state.branches.index(branch) for branch in old)
-    state.branches = [branch for branch in state.branches if branch not in old]
-    state.branches.insert(position, new)
-    # Three resistors in parallel are one step, not two: take a combination of the
-    # same sort apart again instead of nesting it.
-    flat: list[tuple[_Branch, int]] = []
-    for child, sign in new.children:
-        if child.how != new.how:
-            flat.append((child, sign))
-            continue
-        state.made.remove(child)
-        inside = [(item, sign * way) for item, way in child.children]
-        flat += inside if sign == 1 or new.how == "parallel" else inside[::-1]
-    new.children = flat
-    state.made.append(new)
-
-
-def _reduce(branches: list[_Branch], ports: tuple[str, ...] = ()) -> _Reduction:
-    """Combine until nothing more can be. ``ports`` are nodes that must survive."""
-    state = _Reduction(list(branches))
-    while True:
-        if not ports and _drop_dead_ends(state):
-            continue
-        if _combine_parallel(state) or _combine_series(state, ports):
-            continue
-        for index, branch in enumerate(state.made):
-            branch.name = f"R_{chr(ord('a') + index % 26)}{index // 26 or ''}"
-        return state
-
-
-def _combine_step(branch: _Branch) -> Step:
+def _combine_step(branch: Branch) -> Step:
     items = [child for child, _ in branch.children]
     listed = names([item.name for item in items])
     if branch.how == "series":
@@ -278,7 +120,7 @@ def _combine_step(branch: _Branch) -> Step:
     )
 
 
-def _expand_step(branch: _Branch, current: float) -> tuple[Step, list[tuple[_Branch, float]]]:
+def _expand_step(branch: Branch, current: float) -> tuple[Step, list[tuple[Branch, float]]]:
     """Share a combination's current or voltage among what it is made of."""
     voltage = current * branch.resistance
     if branch.how == "series":
@@ -313,7 +155,7 @@ def _sub(name: str) -> str:
 
 def _final_branches(
     snapshot: CircuitSnapshot, *, gone: str = "", without_batteries: bool = False
-) -> tuple[list[_Branch], Networks]:
+) -> tuple[list[Branch], Networks]:
     """The circuit once settled: capacitors are gaps; inductors and 0 V parts are wires.
 
     ``gone`` leaves one part out, and ``without_batteries`` turns every battery into
@@ -333,18 +175,16 @@ def _final_branches(
     if not without_batteries:
         source = snapshot.source
         branches.append(
-            _Branch(
-                MAIN, joined.find(source.node_a), joined.find(source.node_b), emf=source.voltage
-            )
+            Branch(MAIN, joined.find(source.node_a), joined.find(source.node_b), emf=source.voltage)
         )
     for part in snapshot.components:
         if part.id == gone:
             continue
         ends = joined.find(part.node_a), joined.find(part.node_b)
         if isinstance(part, Resistor | Lamp):
-            branches.append(_Branch(part.id, *ends, part.resistance))
+            branches.append(Branch(part.id, *ends, part.resistance))
         elif isinstance(part, Battery) and not without_batteries:
-            branches.append(_Branch(part.id, *ends, emf=part.voltage))
+            branches.append(Branch(part.id, *ends, emf=part.voltage))
     return branches, joined
 
 
@@ -387,9 +227,9 @@ class _Answers:
     equivalent: float | None = None
 
 
-def _is_one_loop(branches: list[_Branch]) -> bool:
-    at = _touching(branches)
-    if not branches or any(len(touching) != 2 for touching in at.values()):
+def _is_one_loop(branches: list[Branch]) -> bool:
+    at = touching(branches)
+    if not branches or any(len(joined) != 2 for joined in at.values()):
         return False
     reached = {branches[0].a}
     frontier = [branches[0].a]
@@ -402,11 +242,11 @@ def _is_one_loop(branches: list[_Branch]) -> bool:
     return len(reached) == len(at)
 
 
-def _loop_step(branches: list[_Branch]) -> tuple[Step, float, list[tuple[_Branch, float]]]:
+def _loop_step(branches: list[Branch]) -> tuple[Step, float, list[tuple[Branch, float]]]:
     """One loop left: total voltage over total resistance. Returns the battery's current."""
     main = next(branch for branch in branches if branch.name == MAIN)
     # Follow the current out of the main battery's + end and round to its − end.
-    order: list[tuple[_Branch, int]] = []
+    order: list[tuple[Branch, int]] = []
     node, last = main.a, main
     while node != main.b:
         branch = next(item for item in branches if item is not last and node in (item.a, item.b))
@@ -450,12 +290,12 @@ def _loop_step(branches: list[_Branch]) -> tuple[Step, float, list[tuple[_Branch
     return Step("Find the current from the battery", tuple(lines), ids), current, through
 
 
-def _node_steps(branches: list[_Branch], ground: str) -> tuple[list[Step], dict[str, float]] | None:
+def _node_steps(branches: list[Branch], ground: str) -> tuple[list[Step], dict[str, float]] | None:
     """The node-voltage method, for a circuit that series and parallel cannot reduce."""
     # Batteries fix the difference between their ends, so nodes joined by batteries
     # share one unknown: V(node) = V(its reference) + offset.
     offset: dict[str, tuple[str, float]] = {}
-    at = _touching(branches)
+    at = touching(branches)
     for start in [ground, *sorted(at)]:
         if start in offset:
             continue
@@ -570,7 +410,7 @@ def _node_steps(branches: list[_Branch], ground: str) -> tuple[list[Step], dict[
     return steps, level
 
 
-def _ohm_step(branches: list[_Branch], level: dict[str, float], ids: tuple[str, ...]) -> Step:
+def _ohm_step(branches: list[Branch], level: dict[str, float], ids: tuple[str, ...]) -> Step:
     lines = []
     for branch in branches:
         if branch.emf is None:
@@ -589,7 +429,7 @@ def _final_steps(snapshot: CircuitSnapshot) -> tuple[list[Step], _Answers] | Non
     if simplify is not None:
         steps.append(simplify)
     answers = _Answers()
-    state = _reduce(branches)
+    state = reduce_branches(branches)
     dead = tuple(name for branch in state.dead for name in branch.parts() if name != MAIN)
     for name in dead:
         answers.currents[name] = 0.0
@@ -626,7 +466,7 @@ def _final_steps(snapshot: CircuitSnapshot) -> tuple[list[Step], _Answers] | Non
         )
     steps += [_combine_step(branch) for branch in state.made if id(branch) in needed]
 
-    through: list[tuple[_Branch, float]]
+    through: list[tuple[Branch, float]]
     if _is_one_loop(state.branches) and any(branch.name == MAIN for branch in state.branches):
         step, current, through = _loop_step(state.branches)
         steps.append(step)
@@ -693,7 +533,7 @@ def _seen_by(snapshot: CircuitSnapshot, part: Component) -> tuple[Step, float] |
     a, b = joined.find(part.node_a), joined.find(part.node_b)
     if a == b:
         return None
-    state = _reduce([branch for branch in branches if branch.a != branch.b], (a, b))
+    state = reduce_branches([branch for branch in branches if branch.a != branch.b], (a, b))
     across = [branch for branch in state.branches if {branch.a, branch.b} == {a, b}]
     intro = f"Look at the circuit from {part.id}'s two ends, with each battery replaced by a wire."
     if len(state.branches) == 1 and across:
@@ -814,8 +654,8 @@ def _series_rlc(
     """One loop holding a battery, resistance, one inductor and one capacitor."""
     branches, joined = _final_branches(snapshot, gone=inductor.id)
     for part, name in ((capacitor, "C"), (inductor, "L")):
-        branches.append(_Branch(name, joined.find(part.node_a), joined.find(part.node_b), emf=0.0))
-    state = _reduce(branches)
+        branches.append(Branch(name, joined.find(part.node_a), joined.find(part.node_b), emf=0.0))
+    state = reduce_branches(branches)
     if not _is_one_loop(state.branches) or {"C", "L", MAIN} - {
         branch.name for branch in state.branches
     }:

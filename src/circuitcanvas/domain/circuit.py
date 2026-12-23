@@ -38,6 +38,22 @@ class CircuitSnapshot:
     wires: tuple[Wire, ...] = ()
     rotations: tuple[tuple[str, int], ...] = ()
 
+    def same_electrics(self, other: CircuitSnapshot) -> bool:
+        """Whether two snapshots are the same circuit, however differently laid out."""
+
+        def parts(snapshot: CircuitSnapshot) -> tuple[object, ...]:
+            return tuple(
+                (part.id, part.kind, part.node_a, part.node_b, part.value)
+                for part in snapshot.components
+            )
+
+        return (
+            self.source == other.source
+            and self.settings == other.settings
+            and self.nodes == other.nodes
+            and parts(self) == parts(other)
+        )
+
 
 @dataclass(slots=True)
 class Circuit:
@@ -146,11 +162,6 @@ class Circuit:
         node = f"n{index}"
         self.nodes.add(node)
         return node
-
-    def edge_after(self, component_id: str) -> str:
-        if component_id not in self.components:
-            raise KeyError(component_id)
-        return component_id
 
     def snapshot(self) -> CircuitSnapshot:
         source = self.source

@@ -17,8 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 from circuitcanvas.domain.components import Component
+from circuitcanvas.formatting import format_component_value
 
-from .formatting import format_component_value
 from .icons import component_icon, icon
 from .inspector import ComponentInspector, WrappingLabel
 from .theme import (

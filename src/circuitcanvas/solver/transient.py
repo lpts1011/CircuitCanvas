@@ -119,11 +119,6 @@ def unpowered_voltages(
     return {node: solved.get(root, zero) for root, members in groups.items() for node in members}
 
 
-def resolve_settings(settings: SimulationSettings, system: MNASystem) -> SimulationSettings:
-    """Replace the span with one fitted to the circuit when automatic spans are on."""
-    return _resolve(settings, system)[0]
-
-
 def _resolve(settings: SimulationSettings, system: MNASystem) -> tuple[SimulationSettings, bool]:
     """The settings to run with, and whether the automatic span was shortened."""
     if not settings.auto_duration:

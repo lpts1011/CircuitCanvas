@@ -171,8 +171,6 @@ _ICONS: dict[str, Callable[[QPainter], None]] = {
     "edit": _edit,
 }
 
-ICON_NAMES = tuple(_ICONS)
-
 
 @cache
 def icon(name: str, color: str = ACCENT_DARK, size: int = 24) -> QIcon:

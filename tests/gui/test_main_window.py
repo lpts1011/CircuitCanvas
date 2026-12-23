@@ -513,8 +513,8 @@ def test_a_component_bypassed_by_a_wire_is_explained(qtbot) -> None:
     right_wire = window.scene.nearest_wire(QPointF(800.0, 430.0), 2.0)
     assert right_wire is not None
     right = window.scene.split_wire_at(right_wire[0], QPointF(800.0, 430.0))
-    window.scene.connect_for_test(TerminalRef(capacitor, "a"), JunctionRef(left))
-    window.scene.connect_for_test(TerminalRef(capacitor, "b"), JunctionRef(right))
+    window.scene.connect_endpoints(TerminalRef(capacitor, "a"), JunctionRef(left))
+    window.scene.connect_endpoints(TerminalRef(capacitor, "b"), JunctionRef(right))
 
     qtbot.waitUntil(lambda: not window.view.banner.isHidden(), timeout=2000)
     assert f"{capacitor} is bypassed" in window.view.banner_label.text()
