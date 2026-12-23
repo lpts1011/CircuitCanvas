@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from circuitcanvas.domain.components import Component
+from circuitcanvas.domain.components import Component, flip_time
 from circuitcanvas.formatting import format_component_value
 
 from .icons import component_icon, icon
@@ -210,7 +210,9 @@ class DetailsPanel(QWidget):
         kind = component.kind.value
         self.component_symbol.setPixmap(component_icon(kind).pixmap(QSize(40, 18)))
         self.component_name.setText(component.id)
-        value = format_component_value(kind, component.value)
+        value = (
+            format_component_value(kind, component.value) if flip_time(component) is None else ""
+        )
         self.component_kind.setText(f"{KIND_NAMES[kind]} · {value}" if value else KIND_NAMES[kind])
         self.stack.setCurrentIndex(1)
 

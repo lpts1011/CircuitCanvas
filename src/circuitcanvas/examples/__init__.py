@@ -67,6 +67,12 @@ EXAMPLES: tuple[Example, ...] = (
         "12 V and 6 V add up to 18 V across the lamp. Select B1 and click "
         "Reverse + and − to make them work against each other.",
     ),
+    Example(
+        "charge-discharge.json",
+        "Charging, then discharging, a capacitor",
+        "C1 charges through R1 until S1 opens at 50 ms, then discharges through R2. "
+        "Select S1 to change when it opens.",
+    ),
 )
 
 

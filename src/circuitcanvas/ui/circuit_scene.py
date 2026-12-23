@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 from circuitcanvas.commands.circuit_commands import CircuitCommandStack
 from circuitcanvas.domain.circuit import Circuit
-from circuitcanvas.domain.components import ComponentKind
+from circuitcanvas.domain.components import ComponentKind, flip_time
 from circuitcanvas.domain.layout import component_rotation, terminal_offset
 from circuitcanvas.domain.netlist import derive_connectivity
 from circuitcanvas.domain.wiring import EndpointRef, JunctionRef, TerminalRef
@@ -888,6 +888,7 @@ class CircuitScene(QGraphicsScene):
                 self._terminal_point(anchor_position, rotation, "b"),
                 self._terminal_point(new_position, rotation, "b"),
             ),
+            flips_at=flip_time(component) if new_kind is component.kind else None,
         )
         self.rebuild()
         self.select_only(new_id)
@@ -1303,7 +1304,9 @@ class CircuitScene(QGraphicsScene):
 
     def set_result(self, result: SimulationResult, time_index: int) -> None:
         index = max(0, min(time_index, len(result.time) - 1))
+        moment = float(result.time[index])
         for component_id, item in self.component_items.items():
+            item.set_moment(moment)
             branch = result.branches.get(component_id)
             if branch is not None:
                 item.set_measurement(float(branch.voltage[index]), float(branch.current[index]))

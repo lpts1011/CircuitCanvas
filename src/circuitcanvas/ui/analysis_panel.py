@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import cast
 
 import numpy as np
@@ -294,6 +295,7 @@ class AnalysisPanel(QWidget):
             cursor.sigPositionChanged.connect(self._cursor_dragged)
             plot.addItem(cursor)
             self.cursors.append(cursor)
+        self._flip_lines: list[tuple[pg.PlotItem, pg.InfiniteLine]] = []
         # Dimmed while the curves belong to a circuit that has since been edited.
         self._stale_effect = QGraphicsOpacityEffect(self.plots)
         self._stale_effect.setOpacity(1.0)
@@ -344,6 +346,24 @@ class AnalysisPanel(QWidget):
             return self._STEPS
         return self._TABLE if self.table_button.isChecked() else self._GRAPHS
 
+    def set_flips(self, flips: Sequence[tuple[float, str]]) -> None:
+        """Mark when switches flip, each with what happens ("S1 opens")."""
+        for plot, line in self._flip_lines:
+            plot.removeItem(line)
+        self._flip_lines = []
+        for moment, text in flips:
+            for plot in (self.voltage_plot, self.current_plot):
+                line = pg.InfiniteLine(
+                    pos=moment,
+                    angle=90,
+                    pen=pg.mkPen(DANGER, width=1),
+                    label=text if plot is self.voltage_plot else None,
+                    labelOpts={"position": 0.92, "color": DANGER, "anchors": [(0, 0), (0, 0)]},
+                )
+                line.setZValue(-1)
+                plot.addItem(line, ignoreBounds=True)
+                self._flip_lines.append((plot, line))
+
     def set_branch(
         self, name: str, time: np.ndarray, branch: BranchResult, *, title: str | None = None
     ) -> None:
@@ -372,6 +392,7 @@ class AnalysisPanel(QWidget):
         self._set_dimmed(False)
         self._branch_title, self._branch_metrics = "Over time", ""
         self._label_view(steps=False)
+        self.set_flips(())
         self.voltage_curve.setData([], [])
         self.current_curve.setData([], [])
         empty = np.array([], dtype=float)

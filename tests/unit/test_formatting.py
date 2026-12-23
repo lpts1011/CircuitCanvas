@@ -42,3 +42,40 @@ def test_component_values_use_their_base_unit() -> None:
 def test_absurd_exponents_are_a_plain_input_error(text: str) -> None:
     with pytest.raises(ValueError):
         parse_quantity(text, "Ω")
+
+
+@pytest.mark.parametrize(
+    ("text", "unit", "value"),
+    [
+        ("4R7", "Ω", 4.7),
+        ("100R", "Ω", 100.0),
+        ("47r", "Ω", 47.0),
+        ("1,000", "Ω", 1000.0),
+        ("2,200,000.5 ohms", "Ω", 2200000.5),
+        ("1,200uF", "F", 1.2e-3),
+        ("12 volts", "V", 12.0),
+        ("10 mV", "V", 0.01),
+        ("5 seconds", "s", 5.0),
+        ("20 ms", "s", 0.02),
+        ("3 amps", "A", 3.0),
+    ],
+)
+def test_reads_the_ways_people_write_values(text: str, unit: str, value: float) -> None:
+    assert parse_quantity(text, unit).value == pytest.approx(value)
+
+
+@pytest.mark.parametrize("text", ["1,00", "0,100", "1,0000", "12,34", "4R7F"])
+def test_a_doubtful_comma_is_not_guessed_at(text: str) -> None:
+    with pytest.raises(ValueError):
+        parse_quantity(text, "Ω")
+
+
+def test_resistor_code_names_its_own_unit() -> None:
+    # Typed while the field shows kΩ, 4R7 is still 4.7 Ω.
+    assert parse_quantity("4R7", "Ω").scaled
+    assert not parse_quantity("4.7", "Ω").scaled
+
+
+def test_a_timed_switch_says_when_it_changes() -> None:
+    assert format_component_value("switch", 1.0, 0.05) == "opens at 50 ms"
+    assert format_component_value("switch", 0.0, 2.0) == "closes at 2 s"
