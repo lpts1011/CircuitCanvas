@@ -43,15 +43,19 @@ def touching(branches: list[Branch]) -> dict[str, list[Branch]]:
     return at
 
 
-def _drop_dead_ends(state: Reduction) -> bool:
-    """Remove branches with an end that leads nowhere: no current can return."""
+def _drop_dead_ends(state: Reduction, ports: tuple[str, ...]) -> bool:
+    """Remove branches with an end that leads nowhere: no current can return.
+
+    A port is not such an end: current enters and leaves the circuit there.
+    """
     dropped = False
     while True:
         at = touching(state.branches)
+        loose = {node for node, joined in at.items() if len(joined) == 1} - set(ports)
         dead = [
             branch
             for branch in state.branches
-            if branch.a == branch.b or len(at[branch.a]) == 1 or len(at[branch.b]) == 1
+            if branch.a == branch.b or branch.a in loose or branch.b in loose
         ]
         if not dead:
             return dropped
@@ -153,7 +157,7 @@ def reduce_branches(branches: list[Branch], ports: tuple[str, ...] = ()) -> Redu
     """Combine until nothing more can be. ``ports`` are nodes that must survive."""
     state = Reduction(list(branches))
     while True:
-        if not ports and _drop_dead_ends(state):
+        if _drop_dead_ends(state, ports):
             continue
         if _combine_parallel(state) or _combine_series(state, ports):
             continue
