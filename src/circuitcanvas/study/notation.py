@@ -2,7 +2,8 @@
 
 ``+`` puts parts in series, ``||`` in parallel (and binds tighter, like × over +),
 and brackets group. A part is a value with its unit (``4.7k``, ``10uF``, ``22mH``),
-a word (``lamp 12``, ``battery 6V``, ``switch open``, ``ammeter``, ``voltmeter``) or
+a word (``lamp 12``, ``battery 6V``, ``switch open``, ``switch opens 50ms``,
+``ammeter``, ``voltmeter``) or
 a name and value (``R1 = 100``). The circuit is laid out tidily by itself, and a
 drawn circuit made of series and parallel parts can be written back as text.
 """
@@ -11,11 +12,11 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from circuitcanvas.commands.circuit_commands import KIND_PREFIX
 from circuitcanvas.domain.circuit import Circuit, CircuitSnapshot, SimulationSettings
-from circuitcanvas.domain.components import Component, ComponentKind, make_component
+from circuitcanvas.domain.components import Component, ComponentKind, Switch, make_component
 from circuitcanvas.domain.layout import (
     BATTERY_HALF_LENGTH,
     BATTERY_POSITION,
@@ -38,6 +39,8 @@ class Part:
     name: str | None = None
     #: A battery whose + end faces back towards the start, so it works against the main one.
     reversed: bool = False
+    #: When a switch changes over, for one that does.
+    flips_at: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +80,23 @@ _WORDS = {
     "voltmeter": ComponentKind.VOLTMETER,
     "switch": ComponentKind.SWITCH,
 }
+#: The main battery's name, which may go before its voltage: ``V1 = 12 V: …``.
+_MAIN_NAME = re.compile(r"\s*(?:V1\b\s*=?)?", re.IGNORECASE)
+#: The battery's voltage without a colon after it: ``12V 100 + 200``, ``12 V, 100``.
+#: "12V + 100" is not one: that battery is a part in the loop.
+_BARE_HEAD = re.compile(
+    r"\s*(?:V1\b\s*=?\s*)?([\d.,]+\s*[mkμuµ]?(?:volts?|V))(?:\s*[,;]\s*|\s+|(?=\())(?=[\w.(])(.*)",
+    re.IGNORECASE | re.DOTALL,
+)
+#: What a value's unit says it is. Ω, or no unit at all, is a resistor.
+_UNIT_WORDS = (
+    (re.compile(r"(?:F|farads?)$", re.IGNORECASE), ComponentKind.CAPACITOR),
+    (re.compile(r"(?:H|henr(?:y|ys|ies))$", re.IGNORECASE), ComponentKind.INDUCTOR),
+    (re.compile(r"(?:V|volts?)$", re.IGNORECASE), ComponentKind.BATTERY),
+)
+_FLIP = re.compile(r"(open|close)s\s*(?:at\b|after\b)?\s*(.*)", re.IGNORECASE | re.DOTALL)
+#: Longest and shortest time a switch may wait, the same as for the time span.
+FLIP_LIMITS = (1e-9, 1e5)
 _PREFIX_KINDS = {prefix.upper(): kind for kind, prefix in KIND_PREFIX.items()}
 _TOKEN = re.compile(r"\s*(\|\||//|∥|[()+]|(?:[^()+|/∥]|(?<=[eE])\+)+)")
 _NAMED = re.compile(r"([A-Za-z]+)(\d*)\s*(?:=\s*(.*))?", re.DOTALL)
@@ -101,6 +121,21 @@ def _value(text: str, kind: ComponentKind) -> float:
     return value
 
 
+def _flip_moment(text: str) -> float:
+    low, high = FLIP_LIMITS
+    try:
+        moment = parse_quantity(text, "s").value
+    except ValueError:
+        raise NotationError(
+            f"“{text.strip() or '(nothing)'}” is not a time. Write it like “switch opens 50ms”."
+        ) from None
+    if not low <= moment <= high:
+        raise NotationError(
+            f"A switch can wait between {format_si(low, 's')} and {format_si(high, 's')}."
+        )
+    return moment
+
+
 def _part_of_kind(kind: ComponentKind, text: str, name: str | None) -> Part:
     text = text.strip()
     if kind in (ComponentKind.AMMETER, ComponentKind.VOLTMETER):
@@ -108,9 +143,16 @@ def _part_of_kind(kind: ComponentKind, text: str, name: str | None) -> Part:
             raise NotationError(f"Write just “{kind.value}”: it has no value of its own.")
         return Part(kind, 0.0, name)
     if kind is ComponentKind.SWITCH:
+        flip = _FLIP.fullmatch(text)
+        if flip is not None:
+            closed = flip[1].lower() == "open"  # It has to be closed to open.
+            return Part(kind, float(closed), name, flips_at=_flip_moment(flip[2]))
         state = text.lower()
         if state not in ("", "open", "closed"):
-            raise NotationError("Write a switch as “switch open” or “switch closed”.")
+            raise NotationError(
+                "Write a switch as “switch open” or “switch closed”, or with the time it "
+                "changes, as “switch opens 50ms”."
+            )
         return Part(kind, 0.0 if state == "open" else 1.0, name)
     if kind is ComponentKind.BATTERY and text[:1] in ("-", "−"):
         return Part(kind, _value(text[1:], kind), name, reversed=True)
@@ -138,12 +180,11 @@ def _read_part(text: str) -> Part:
                 "B (battery), A (ammeter), VM (voltmeter) or S (switch)."
             )
     # A bare value: its unit says what it is, and no unit means ohms.
-    unit = text[-1:]
-    kind = {
-        "F": ComponentKind.CAPACITOR,
-        "H": ComponentKind.INDUCTOR,
-        "V": ComponentKind.BATTERY,
-    }.get(unit.upper(), ComponentKind.RESISTOR)
+    if re.fullmatch(r"[\d.,]+\s*[pnuμµ]", text):
+        raise NotationError(
+            f"“{text}” needs its unit: {text}F for a capacitor, {text}H for an inductor."
+        )
+    kind = next((kind for unit, kind in _UNIT_WORDS if unit.search(text)), ComponentKind.RESISTOR)
     return _part_of_kind(kind, text, None)
 
 
@@ -152,8 +193,10 @@ def parse_circuit(text: str) -> TypedCircuit:
     voltage = None
     head, colon, rest = text.partition(":")
     if colon:
-        voltage = _value(head.removeprefix("V1").strip().lstrip("="), ComponentKind.BATTERY)
+        voltage = _value(_MAIN_NAME.sub("", head, count=1), ComponentKind.BATTERY)
         text = rest
+    elif (bare := _BARE_HEAD.fullmatch(text)) is not None:
+        voltage, text = _value(bare[1], ComponentKind.BATTERY), bare[2]
     tokens = []
     position = 0
     while text[position:].strip():
@@ -337,9 +380,12 @@ class _Builder:
         circuit = self.circuit
         name = part.name
         assert name is not None
-        circuit.add_component(
-            make_component(part.kind, name, f"loose_{name}_a", f"loose_{name}_b", part.value)
+        component = make_component(
+            part.kind, name, f"loose_{name}_a", f"loose_{name}_b", part.value
         )
+        if isinstance(component, Switch):
+            component = replace(component, flips_at=part.flips_at)
+        circuit.add_component(component)
         circuit.positions[name] = (x + way * COMPONENT_HALF_LENGTH, y)
         # A battery goes in with its + end (a) facing onwards, so it helps the main one.
         backwards = part.kind is ComponentKind.BATTERY and not part.reversed
@@ -363,7 +409,7 @@ def _named(tree: Tree) -> Tree:
             counts[prefix] += 1
             candidate = f"{prefix}{counts[prefix]}"
             if candidate not in taken:
-                return Part(item.kind, item.value, candidate, item.reversed)
+                return replace(item, name=candidate)
 
     return name(tree)
 
@@ -416,8 +462,11 @@ def build_circuit(typed: TypedCircuit, voltage: float, settings: SimulationSetti
 
 def _write_value(part: Component) -> str:
     kind = part.kind
-    if kind is ComponentKind.SWITCH:
-        return "closed" if part.value >= 0.5 else "open"
+    if isinstance(part, Switch):
+        if part.flips_at is None:
+            return "closed" if part.closed else "open"
+        moment = format_si(part.flips_at, "s", digits=12, zero_below=0.0).replace(" ", "")
+        return f"{'opens' if part.closed else 'closes'} {moment}"
     unit, _low, _high = _UNITS[kind]
     # Every digit, so that building the text again gives exactly this circuit.
     return format_si(part.value, unit, digits=12, zero_below=0.0).replace(" ", "")

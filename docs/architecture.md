@@ -13,9 +13,9 @@ CircuitCanvas separates the electrical model, solver, and user interface so each
 | `study` | Worked solutions, circuits as text and their layout, finding a value | No |
 | `ui` | Free canvas, equation browser, animation, plots, export, background work | Yes |
 
-The solver accepts `CircuitSnapshot`, an immutable representation of source, nodes, components, settings, and revision. It never reads coordinates from the graphics scene. The scene refers to components through stable IDs and never treats nearby pixels as electrical connectivity.
+The solver accepts `CircuitSnapshot`, an immutable representation of source, nodes, components, settings, and revision. It never reads coordinates from the graphics scene. `domain.phases` splits a run at the moments its switches flip; validation, integration, equations and worked steps all treat each phase as a circuit of its own. The scene refers to components through stable IDs and never treats nearby pixels as electrical connectivity.
 
-`study` turns the same snapshot into what a student needs. `reduction` combines a graph of branches in series and parallel and remembers how; `worked` turns that into explained steps, or uses node voltages where it stops; before anything is shown, its currents must match `solver.steady`, the independent matrix solution of the final state. `notation` reads and writes `12 V: 100 + (200 || 300)` and lays typed circuits out as a tidy loop. `goal` searches a part's whole range of values for every one that meets a target.
+`study` turns the same snapshot into what a student needs. `reduction` combines a graph of branches in series and parallel and remembers how; `worked` turns that into explained steps, or uses node voltages where it stops; before anything is shown, its currents must match `solver.steady`, the independent matrix solution of the final state. `notation` reads and writes `12 V: 100 + (200 || 300)` and lays typed circuits out as a tidy loop. `storage` finds capacitors or inductors that act as one. `goal` searches a part's whole range of values for every one that meets a target.
 
 ## Edit-to-result sequence
 

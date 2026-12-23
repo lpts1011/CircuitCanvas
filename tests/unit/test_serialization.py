@@ -1,4 +1,5 @@
 import json
+import math
 
 import pytest
 
@@ -37,7 +38,7 @@ def test_circuit_round_trip_preserves_topology_values_and_layout(tmp_path) -> No
 def test_schema_version_error_is_explicit() -> None:
     with pytest.raises(CircuitFileError, match="newer version of CircuitCanvas"):
         circuit_from_dict({"schema_version": 99})
-    with pytest.raises(CircuitFileError, match="version 0.*versions 1 to 3"):
+    with pytest.raises(CircuitFileError, match="version 0.*versions 1 to 4"):
         circuit_from_dict({"schema_version": 0})
 
 
@@ -124,3 +125,61 @@ def test_auto_time_span_round_trips_and_defaults_off_for_old_files(tmp_path) -> 
     payload = circuit_to_dict(circuit)
     del payload["settings"]["auto_duration"]
     assert not circuit_from_dict(payload).settings.auto_duration
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"positions": [1]},
+        {"rotations": None},
+        {"rotations": {"R1": math.inf}},
+        {"wires": [1]},
+        {"positions": {"R1": [math.nan, 0.0]}},
+        {"settings": {"duration": math.nan, "samples": 100, "method": "trapezoidal"}},
+        {"settings": {"duration": 0.1, "samples": math.inf, "method": "trapezoidal"}},
+    ],
+)
+def test_damaged_files_are_reported_not_raised(tmp_path, change) -> None:
+    payload = {**circuit_to_dict(Circuit.starter_loop()), **change}
+    path = tmp_path / "damaged.circuitcanvas"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(CircuitFileError):
+        load_circuit(path)
+
+
+@pytest.mark.parametrize("data", [b"\xff\xfe\x00\x81", b"[" * 100_000])
+def test_a_file_that_is_not_a_circuit_is_reported_not_raised(tmp_path, data: bytes) -> None:
+    path = tmp_path / "photo.circuitcanvas"
+    path.write_bytes(data)
+
+    with pytest.raises(CircuitFileError):
+        load_circuit(path)
+
+
+def test_a_timed_switch_survives_a_round_trip_and_needs_the_new_version(tmp_path) -> None:
+    circuit = Circuit.starter_loop()
+    stack = CircuitCommandStack(circuit)
+    name = stack.insert_component_on_wire("W2", ComponentKind.SWITCH, 1.0, (980.0, 360.0), 90)
+    assert circuit_to_dict(circuit)["schema_version"] == 3
+
+    stack.set_switch_time(name, 0.05)
+    path = tmp_path / "timed.circuitcanvas"
+    save_circuit(path, circuit)
+
+    assert circuit_to_dict(circuit)["schema_version"] == 4
+    assert load_circuit(path).components[name].flips_at == 0.05
+    stack.undo()
+    assert circuit.components[name].flips_at is None
+
+
+def test_a_senseless_flip_time_is_reported() -> None:
+    circuit = Circuit.starter_loop()
+    CircuitCommandStack(circuit).insert_component_on_wire(
+        "W2", ComponentKind.SWITCH, 1.0, (980.0, 360.0), 90
+    )
+    payload = circuit_to_dict(circuit)
+    payload["components"][0]["flips_at"] = -1
+
+    with pytest.raises(CircuitFileError):
+        circuit_from_dict(payload)

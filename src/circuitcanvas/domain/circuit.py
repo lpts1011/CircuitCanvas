@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 
-from .components import Component, VoltageSource
+from .components import Component, VoltageSource, flip_time
 from .wiring import EndpointRef, Junction, JunctionRef, TerminalRef, Wire
 
 
@@ -18,8 +19,8 @@ class SimulationSettings:
     auto_duration: bool = False
 
     def __post_init__(self) -> None:
-        if self.duration <= 0:
-            raise ValueError("Simulation duration must be positive")
+        if not math.isfinite(self.duration) or self.duration <= 0:
+            raise ValueError("Simulation duration must be positive and finite")
         if self.samples < 2:
             raise ValueError("Simulation samples must be at least 2")
         if self.method not in {"trapezoidal", "backward-euler"}:
@@ -43,7 +44,7 @@ class CircuitSnapshot:
 
         def parts(snapshot: CircuitSnapshot) -> tuple[object, ...]:
             return tuple(
-                (part.id, part.kind, part.node_a, part.node_b, part.value)
+                (part.id, part.kind, part.node_a, part.node_b, part.value, flip_time(part))
                 for part in snapshot.components
             )
 
