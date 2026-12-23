@@ -17,7 +17,16 @@ from PySide6.QtWidgets import (
 
 from circuitcanvas.solver.equations import EquationLine, EquationReport
 
-_LAW_NAMES = {"R": "Ohm's law", "C": "capacitor law", "L": "inductor law"}
+_LAW_NAMES = {
+    "R": "Ohm's law",
+    "LP": "Ohm's law",
+    "C": "capacitor law",
+    "L": "inductor law",
+    "B": "battery",
+    "A": "no voltage",
+    "VM": "no current",
+    "S": "switch",
+}
 
 
 def line_name(line: EquationLine, position: int) -> str:
@@ -27,7 +36,7 @@ def line_name(line: EquationLine, position: int) -> str:
     if line.kind == "kvl":
         return f"Loop {position}"
     component_id = line.id.removeprefix("LAW-")
-    return f"{component_id}: {_LAW_NAMES.get(component_id[:1], 'component law')}"
+    return f"{component_id}: {_LAW_NAMES.get(component_id.rstrip('0123456789'), 'component law')}"
 
 
 class EquationPanel(QWidget):
@@ -38,8 +47,9 @@ class EquationPanel(QWidget):
         super().__init__()
         self._report: EquationReport | None = None
         self._lines: dict[str, EquationLine] = {}
+        self._items: dict[str, tuple[QTreeWidgetItem, str]] = {}
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setContentsMargins(10, 12, 10, 12)
         layout.setSpacing(8)
 
         caption = QLabel(
@@ -77,7 +87,7 @@ class EquationPanel(QWidget):
         self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
         self.detail.setMinimumHeight(110)
-        self.detail.setStyleSheet("font-family:Menlo,monospace;font-size:11px")
+        self.detail.setStyleSheet("font-size:12px")
         layout.addWidget(self.detail)
 
         self.tree.currentItemChanged.connect(self._tree_selection_changed)
@@ -85,33 +95,48 @@ class EquationPanel(QWidget):
         self.differential_button.clicked.connect(self._show_differential)
 
     def set_report(self, report: EquationReport) -> None:
-        current = self.tree.currentItem()
-        previous_id = (
-            str(current.data(0, Qt.ItemDataRole.UserRole))
-            if current is not None and current.data(0, Qt.ItemDataRole.UserRole) is not None
-            else None
-        )
+        previous = self._report
         self._report = report
-        self._lines = {line.id: line for line in (*report.kcl, *report.kvl, *report.laws)}
+        lines = {line.id: line for line in (*report.kcl, *report.kvl, *report.laws)}
+        if previous is not None and tuple(lines) == tuple(self._lines):
+            # Scrubbing changes values, not the tree. Keep expansion, selection
+            # and scroll position, and repaint only changed balance indicators.
+            for line_id, line in lines.items():
+                old = self._lines[line_id]
+                child, name = self._items[line_id]
+                if old.symbolic != line.symbolic:
+                    child.setToolTip(0, line.symbolic)
+                if (abs(old.residual) <= 1e-9) != (abs(line.residual) <= 1e-9):
+                    self._set_balance(child, name, line.residual)
+            self._lines = lines
+            if self.ordinary_button.isChecked():
+                self._show_ordinary()
+            elif (previous.differential_text, previous.descriptor_text) != (
+                report.differential_text,
+                report.descriptor_text,
+            ):
+                self._show_differential()
+            return
+
+        current = self.tree.currentItem()
+        previous_id = str(current.data(0, Qt.ItemDataRole.UserRole)) if current else None
+        self._lines = lines
+        self._items.clear()
         self.tree.clear()
-        for title, lines in (
+        for title, group in (
             ("Junctions: current law (KCL)", report.kcl),
             ("Loops: voltage law (KVL)", report.kvl),
             ("Each component's own law", report.laws),
         ):
             parent = QTreeWidgetItem([title])
             self.tree.addTopLevelItem(parent)
-            for position, line in enumerate(lines, start=1):
+            for position, line in enumerate(group, start=1):
+                child = QTreeWidgetItem()
                 name = line_name(line, position)
-                child = QTreeWidgetItem(
-                    [f"✓ {name}" if abs(line.residual) <= 1e-9 else f"⚠ {name}"]
-                )
+                self._items[line.id] = child, name
+                self._set_balance(child, name, line.residual)
                 child.setToolTip(0, line.symbolic)
                 child.setData(0, Qt.ItemDataRole.UserRole, line.id)
-                child.setForeground(
-                    0,
-                    Qt.GlobalColor.darkGreen if abs(line.residual) <= 1e-9 else Qt.GlobalColor.red,
-                )
                 parent.addChild(child)
             parent.setExpanded(True)
         if self.ordinary_button.isChecked() and self._lines:
@@ -121,9 +146,16 @@ class EquationPanel(QWidget):
         else:
             self._show_differential()
 
+    @staticmethod
+    def _set_balance(child: QTreeWidgetItem, name: str, residual: float) -> None:
+        balanced = abs(residual) <= 1e-9
+        child.setText(0, f"✓ {name}" if balanced else f"⚠ {name}")
+        child.setForeground(0, Qt.GlobalColor.darkGreen if balanced else Qt.GlobalColor.red)
+
     def clear(self) -> None:
         self._report = None
         self._lines = {}
+        self._items.clear()
         self.tree.clear()
         self.detail.clear()
         self.equation_selected.emit(None)
@@ -141,14 +173,9 @@ class EquationPanel(QWidget):
         return self.detail.toPlainText()
 
     def select_equation(self, equation_id: str) -> None:
-        iterator = self.tree.invisibleRootItem()
-        for parent_index in range(iterator.childCount()):
-            parent = iterator.child(parent_index)
-            for child_index in range(parent.childCount()):
-                child = parent.child(child_index)
-                if child.data(0, Qt.ItemDataRole.UserRole) == equation_id:
-                    self.tree.setCurrentItem(child)
-                    return
+        if equation_id in self._items:
+            child, _ = self._items[equation_id]
+            self.tree.setCurrentItem(child)
 
     def reveal_component(self, component_id: str) -> None:
         for line in self._lines.values():
@@ -169,7 +196,9 @@ class EquationPanel(QWidget):
             self.detail.clear()
             self.equation_selected.emit(None)
             return
-        self.detail.setPlainText("\n".join((line.symbolic, line.substituted, line.result)))
+        text = "\n".join((line.symbolic, line.substituted, line.result))
+        if self.detail.toPlainText() != text:
+            self.detail.setPlainText(text)
         self.equation_selected.emit(line)
 
     def _show_ordinary(self) -> None:

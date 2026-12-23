@@ -15,7 +15,7 @@ def test_menu_bar_has_standard_menus_and_every_example(qtbot) -> None:
     titles = [action.text().replace("&", "") for action in window.menuBar().actions()]
     example_titles = [action.text() for action in window.examples_menu.actions()]
 
-    assert titles == ["File", "Edit", "View", "Help"]
+    assert titles == ["File", "Edit", "View", "Tools", "Help"]
     assert example_titles == [example.title for example in EXAMPLES]
 
 
@@ -44,7 +44,7 @@ def test_help_windows_open_without_blocking(qtbot) -> None:
 
     guide = window.show_quick_start()
     assert guide.isVisible()
-    assert "Build your first circuit" in guide.browser.toPlainText()
+    assert "Solve a problem" in guide.browser.toPlainText()
 
     shortcuts = window.show_shortcuts()
     text = shortcuts.browser.toPlainText()

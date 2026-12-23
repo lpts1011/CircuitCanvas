@@ -24,7 +24,7 @@ class TimeBar(QWidget):
         self._time = np.array([], dtype=float)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(7)
 
         self.play_button = QToolButton()
         self.play_button.setObjectName("playButton")
@@ -35,10 +35,12 @@ class TimeBar(QWidget):
             "Play the response from the moment the battery is connected (Space)"
         )
         self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.slider.setMinimumWidth(160)
+        self.slider.setMinimumWidth(100)
         self.slider.setToolTip("Drag to see the circuit at any moment")
         self.time_label = QLabel()
-        self.time_label.setMinimumWidth(150)
+        self.time_label.setMinimumWidth(
+            self.fontMetrics().horizontalAdvance("t = 1.23 ms of 1.23 ms")
+        )
         self.speed = QComboBox()
         self.speed.addItems([label for label, _ in _SPEEDS])
         self.speed.setCurrentIndex(2)
@@ -54,7 +56,10 @@ class TimeBar(QWidget):
         self.speed.currentIndexChanged.connect(
             lambda index: self.speed_changed.emit(_SPEEDS[index][1])
         )
-        self.set_playing(False)
+        # Reserve the width of Pause so toggling playback never moves the slider.
+        self.play_button.setText("Pause")
+        self.play_button.setIcon(icon("pause", size=16))
+        self.play_button.setMinimumWidth(self.play_button.sizeHint().width())
         self.clear()
 
     @property
@@ -91,7 +96,7 @@ class TimeBar(QWidget):
         self.play_button.setChecked(playing)
         self.play_button.blockSignals(False)
         self.play_button.setText("Pause" if playing else "Play")
-        self.play_button.setIcon(icon("pause" if playing else "play", "#ffffff", 16))
+        self.play_button.setIcon(icon("pause" if playing else "play", size=16))
 
     def time_text(self) -> str:
         if not len(self._time):

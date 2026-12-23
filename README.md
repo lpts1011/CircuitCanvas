@@ -2,9 +2,9 @@
 
 # CircuitCanvas
 
-**Build an electric circuit by clicking, and watch it work.** Add resistors, capacitors, and inductors to a battery loop. CircuitCanvas solves the circuit instantly and shows the voltage and current in every part, how they change over time, and the Kirchhoff equations behind them.
+**Type or draw a circuit and get the answer with its working.** Write `12 V: 100 + (200 || 300)`, or click parts onto a battery loop. CircuitCanvas draws it, finds the voltage, current and power of every part, and shows the steps the way you would write them on paper: series and parallel, node voltages, time constants. It can also work backwards from the current you want to the resistor you need.
 
-![CircuitCanvas showing an RLC circuit ringing: the circuit with live voltage and current readings, voltage and current graphs over time, and the Kirchhoff loop law outlined on the canvas](docs/images/circuitcanvas-main.png)
+![CircuitCanvas with a typed circuit of six resistors drawn on the canvas, its numbered solution steps, and a table of the voltage, current and power of every part](docs/images/circuitcanvas-main.png)
 
 ## Download
 
@@ -16,14 +16,23 @@ Get the app from the [latest release](https://github.com/lpts1011/CircuitCanvas/
 | Windows 10 or 11 (64-bit) | `CircuitCanvas-…-Windows-x64.zip` | Unzip the whole folder, then run **CircuitCanvas.exe** inside it. If SmartScreen appears, click **More info → Run anyway**. |
 | Intel Mac, Linux, or anything else | `circuitcanvas-…-py3-none-any.whl` | Install it with Python 3.12 or newer (`python -m pip install <file>`), then run `circuitcanvas`. You can also [run from source](#run-from-source). |
 
+## Solve a homework problem
+
+1. Type the circuit in the box above the canvas and press Enter. `+` is series, `||` is parallel, brackets group: `9 V: 100 + (220 || 330 || (100 + 47)) + 68`.
+2. Read the numbered steps and the table of answers. Click a step to outline its parts on the circuit.
+3. **Save PDF…** keeps the circuit, the answers and the steps on paper; **Copy** gives them as text.
+4. **Find value…** works backwards: "change R2 so that the current of R1 is 20 mA" gives R2 = 500 Ω, and the nearest resistor you can buy.
+
+Typed parts can be `4.7k`, `10uF`, `22mH`, `lamp 12`, `battery 6V` (`-6V` to oppose the main one), `switch open`, `ammeter` and `voltmeter`, with a name if you like (`R1 = 100`). The box also shows any series-parallel circuit you draw as text, and **Tools → Tidy Layout** redraws it neatly.
+
 ## Your first circuit in one minute
 
 1. **Click Resistor** on the left. It drops into the battery loop and the circuit is solved: the resistor shows its voltage (blue) and current (orange), and arrows show the current flowing. Keep clicking to add more: each part gets its own clear stretch of wire, and the loop grows when it fills up.
-2. **Click Capacitor.** Now it is an RC circuit, and the graph shows the capacitor charging.
+2. **Click Capacitor.** Now it is an RC circuit, and the graph shows the capacitor charging, and **Steps** gives its time constant and formula.
 3. **Double-click the resistor** and type `10k`. The capacitor charges more slowly, and the time span grows automatically so you still see the whole curve.
 4. Press **Play** at the top to watch it happen, or drag the time slider next to it. Open the **Kirchhoff's laws** tab to see the laws with the solved numbers filled in.
 
-Stuck? **Help → Quick Start Guide** (F1) explains the rest, and **File → Open Example** has five ready-made circuits. Saved circuits (`.circuitcanvas` files) open with a double-click on macOS.
+Stuck? **Help → Quick Start Guide** (F1) explains the rest, and **Examples** has nine ready-made circuits. Saved circuits (`.circuitcanvas` files) open with a double-click on macOS.
 
 ## Why this project exists
 
@@ -37,13 +46,22 @@ The application does not call an external circuit simulator. Its Python solver a
 
 ## Highlights
 
+- **Worked solutions**: series and parallel reduction, dead ends, batteries in series, the node-voltage method for bridges and several sources, time constants and formulas for one capacitor or inductor, damping and peak for a series RLC. Every solution is checked against the matrix solver before it is shown; if the two disagree, no steps are shown
+- **Circuits as text**, both ways: type one to draw it, or draw one and copy its text
+- **Find a value** for a wanted current, voltage, power or time constant, including when two values work or none does
+- Solutions as PDF or text
+- A Windows 95 look shared with [Integral Calculator](https://github.com/lpts1011/Integral-Calculator)
 - A ready-made battery loop that becomes a valid circuit as soon as a component replaces part of its wire
 - One-click series insertion that finds free wire (and widens the loop when it is full), drop-on-wire insertion, and automatically wired, neatly stacked parallel copies
 - Deleting a series component closes the wire behind it; deleting a parallel branch removes its leads
 - Explicit terminal wiring with junctions and non-connecting wire crossings
 - Clean horizontal, vertical, or 45° wire routing—never arbitrary-angle segments
 - Movable components, 90° rotation, route-constrained junctions, and editable wire bends
-- Repeated addition of any practical number of R, C, and L components
+- Repeated addition of any practical number of parts: resistors, lamps that glow with their power, capacitors, inductors, extra batteries, switches, and ideal ammeters and voltmeters
+- Meters that behave like the ideal ones in a textbook, with plain-language messages when one is connected the wrong way (an ammeter across a battery or across a part, a voltmeter in series)
+- Extra batteries that add to the main one, or work against it after **Reverse + and −**; every battery reads positive current and power while it gives energy
+- Switches that open and close with a double-click; an open switch shows zero current and the whole voltage across its gap
+- A + and − by every part and an arrow on one lead, so the sign of each reading is never a guess
 - Engineering-style value entry (`4.7k`, `10u`, `4k7`, `2.2 MΩ`) and logarithmic sliders
 - An automatic time span of about five time constants, so slow and fast circuits both show their charge or decay; a circuit that rings for a long time gets a shorter span that keeps its oscillation visible (or type your own span)
 - Live voltage and current labels next to every component
@@ -55,7 +73,7 @@ The application does not call an external circuit simulator. Its Python solver a
 - Independent voltage and current axes with a shared time cursor
 - Data table for time, voltage, current, power, and stored energy
 - Circuit totals for source current, source power, and reactive energy
-- Versioned JSON save/load plus CSV and PNG export, with an unsaved-changes prompt
+- Versioned JSON save/load plus CSV and PNG export, with an unsaved-changes prompt, recent files, and an autosave that offers unsaved work back after a crash
 - Undo/redo (a whole slider drag or voltage edit is one step) and revision-safe background calculation
 - Specific diagnostics for open, floating, singular, and non-finite circuits
 - Built-in examples, a quick start guide, a shortcut reference, and tooltips on every control and canvas item
@@ -64,7 +82,7 @@ The application does not call an external circuit simulator. Its Python solver a
 ## Build a circuit: the full guide
 
 1. The canvas opens with a battery, a complete construction loop, and a "Start here" card. The wire-only loop is intentionally marked as a short circuit until you insert a component.
-2. Click **Resistor**, **Capacitor**, or **Inductor** to insert it **in series** on a clear stretch of wire (the loop widens by itself when there is no room left), or drag it onto the exact wire you want. The palette stays visible while you edit.
+2. Click a part (**Resistor**, **Lamp**, **Capacitor**, **Inductor**, **Battery**, **Switch**, **Ammeter** or **Voltmeter**) to insert it **in series** on a clear stretch of wire (the loop widens by itself when there is no room left), or drag it onto the exact wire you want. The palette stays visible while you edit.
 3. Double-click a component (or select it) to edit it in the **Details** panel on the right, which also shows its voltage, current, power, and stored energy at the chosen moment. Type values such as `4.7k`, `10u`, `4k7`, or `2.2 MΩ`, or drag the logarithmic slider. Double-click the battery to change its voltage. With nothing selected, the panel shows the whole circuit.
 4. Choose **Parallel copy** (or right-click → **Add parallel copy**) to create a fully wired parallel branch beside the selected component, or drop a component on empty canvas and connect it manually.
 5. Drag from a terminal dot towards another dot or a wire: the wire follows the pointer with clean right-angle bends and snaps on when it gets close, and the target turns green. Ending on a wire creates a real electrical junction; a visual crossing without a junction dot remains disconnected. Releasing in empty space adds nothing, and Esc cancels.
@@ -73,10 +91,10 @@ The application does not call an external circuit simulator. Its Python solver a
 8. Scroll (or two-finger swipe) to pan the canvas. Zoom with ⌘/Ctrl + scroll, a trackpad pinch, ⌘/Ctrl `+`/`−`, or the buttons in the canvas corner; the fit button (⌘/Ctrl `0`) shows the whole circuit again. Right-click anything for a menu of what you can do with it.
 9. **Time span** is automatic by default: about five of the circuit's slowest time constants, so an RC with τ = 10 s is simulated for 50 s. Type a value such as `200 ms` to set it yourself.
 10. Open **Kirchhoff's laws** and switch between **With numbers** and **Matrix form**. Selecting a law outlines its circuit elements without changing the selection.
-11. Press **Play** or drag the time slider at the top (or the dashed line on a graph) to see the circuit at any moment. The graphs show the selected component, or the battery when nothing is selected; **Table** lists every sample.
+11. Press **Play** or drag the time slider at the top (or the dashed line on a graph) to see the circuit at any moment. The graphs show the selected component, or the battery when nothing is selected; **Table** lists every sample. Circuits that do not change with time open on **Steps** instead.
 12. Use **File → Export Data (CSV)** or **Export Picture (PNG)** to keep the result. With nothing selected, the CSV holds every component in one table.
 
-Five ready-to-run circuits ship inside the package in [`src/circuitcanvas/examples/`](src/circuitcanvas/examples), including [`parallel-series-17v.json`](src/circuitcanvas/examples/parallel-series-17v.json), where a 200 Ω resistor is parallel with a 100 Ω + 100 Ω series branch.
+Nine ready-to-run circuits ship inside the package in [`src/circuitcanvas/examples/`](src/circuitcanvas/examples), including [`parallel-series-17v.json`](src/circuitcanvas/examples/parallel-series-17v.json), where a 200 Ω resistor is parallel with a 100 Ω + 100 Ω series branch.
 
 ## Mathematical model
 
@@ -86,7 +104,7 @@ The solver forms the Modified Nodal Analysis equation
 Gx(t)+C\dot{x}(t)=b(t),
 \]
 
-where the state contains non-ground node voltages and auxiliary currents for the ideal source and inductors. The battery is a step input at \(t=0\), capacitor voltage begins at zero, and inductor current begins at zero.
+where the state contains non-ground node voltages and auxiliary currents for the batteries, inductors, ammeters and closed switches. The battery is a step input at \(t=0\), capacitor voltage begins at zero, and inductor current begins at zero.
 
 The default integrator is the implicit trapezoidal rule:
 
@@ -109,7 +127,7 @@ Validation → MNA assembly → transient integration
 Canvas labels + plots + table + exports
 ```
 
-The domain and solver packages have no Qt dependencies, which keeps the numerical core easy to test and reusable. Physical connectivity comes only from terminal-to-terminal wires and explicit junctions—not screen proximity. Background results carry the circuit revision that produced them, so a slow older simulation cannot overwrite a newer edit. See [the architecture notes](docs/architecture.md) for module boundaries and data flow.
+The domain and solver packages have no Qt dependencies, which keeps the numerical core easy to test and reusable. The `study` package (worked steps, typed circuits, finding values) builds on them and is Qt-free too. Physical connectivity comes only from terminal-to-terminal wires and explicit junctions—not screen proximity. Background results carry the circuit revision that produced them, so a slow older simulation cannot overwrite a newer edit. See [the architecture notes](docs/architecture.md) for module boundaries and data flow.
 
 ## For developers
 
@@ -163,7 +181,7 @@ Running the workflow by hand from the Actions tab builds the apps as downloadabl
 
 ## Current scope
 
-Version 0.4 models one ideal DC source and arbitrary ideal-wire networks of linear R, C, and L components. It intentionally does not claim support for diodes, transistors, dependent or multiple sources, wire resistance, or frequency-domain analysis.
+CircuitCanvas models ideal DC batteries (switched on together at \(t = 0\)) and arbitrary ideal-wire networks of linear resistors, lamps, capacitors and inductors, with ideal ammeters, voltmeters and switches. Batteries have no internal resistance, a lamp's resistance does not change as it heats, and a switch is set before the circuit is solved (it does not flip part-way through). It intentionally does not claim support for diodes, transistors, dependent sources, wire resistance, or frequency-domain analysis.
 
 Current inside a zero-resistance wire loop is not physically unique. CircuitCanvas therefore displays the deterministic minimum-norm wire-flow solution that satisfies every terminal injection and KCL constraint; component currents and all electrical results still come directly from MNA.
 

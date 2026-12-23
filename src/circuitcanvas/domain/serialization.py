@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,11 @@ from .circuit import Circuit, SimulationSettings
 from .components import ComponentKind, VoltageSource, make_component
 from .wiring import EndpointRef, Junction, JunctionRef, TerminalRef, Wire
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+#: Files with only resistors, capacitors and inductors are still written as
+#: version 2, so CircuitCanvas 0.4 can open them.
+_BASIC_SCHEMA_VERSION = 2
+_BASIC_KINDS = {ComponentKind.RESISTOR, ComponentKind.CAPACITOR, ComponentKind.INDUCTOR}
 
 
 class CircuitFileError(ValueError):
@@ -41,8 +46,9 @@ def _endpoint_from_dict(payload: Mapping[str, Any]) -> EndpointRef:
 
 
 def circuit_to_dict(circuit: Circuit) -> dict[str, Any]:
+    basic = all(component.kind in _BASIC_KINDS for component in circuit.components.values())
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": _BASIC_SCHEMA_VERSION if basic else SCHEMA_VERSION,
         "source": {
             "id": circuit.source.id,
             "node_a": circuit.source.node_a,
@@ -88,10 +94,15 @@ def circuit_to_dict(circuit: Circuit) -> dict[str, Any]:
 
 def circuit_from_dict(payload: Mapping[str, Any]) -> Circuit:
     version = payload.get("schema_version")
-    if version not in {1, SCHEMA_VERSION}:
+    if isinstance(version, int) and version > SCHEMA_VERSION:
+        raise CircuitFileError(
+            "This circuit was saved by a newer version of CircuitCanvas. "
+            "Update CircuitCanvas to open it."
+        )
+    if version not in {1, _BASIC_SCHEMA_VERSION, SCHEMA_VERSION}:
         raise CircuitFileError(
             f"Circuit file uses schema version {version}; "
-            f"this app supports version {SCHEMA_VERSION}."
+            f"this app supports versions 1 to {SCHEMA_VERSION}."
         )
     try:
         source_data = payload["source"]
@@ -123,10 +134,11 @@ def circuit_from_dict(payload: Mapping[str, Any]) -> Circuit:
                 float(data["value"]),
             )
             circuit.add_component(component)
-            prefix = component.id[:1]
-            suffix = component.id[1:]
-            if suffix.isdigit():
-                circuit._id_counters[prefix] = max(circuit._id_counters.get(prefix, 0), int(suffix))
+            # Prefixes can be longer than a letter ("LP1", "VM2").
+            named = re.fullmatch(r"([A-Za-z]+)(\d+)", component.id)
+            if named is not None:
+                prefix, number = named[1], int(named[2])
+                circuit._id_counters[prefix] = max(circuit._id_counters.get(prefix, 0), number)
         circuit.positions = {
             str(key): (float(value[0]), float(value[1]))
             for key, value in payload.get("positions", {}).items()
@@ -134,7 +146,7 @@ def circuit_from_dict(payload: Mapping[str, Any]) -> Circuit:
         circuit.rotations = {
             str(key): int(value) % 360 for key, value in payload.get("rotations", {}).items()
         }
-        if version == SCHEMA_VERSION:
+        if version >= _BASIC_SCHEMA_VERSION:
             for data in payload.get("junctions", []):
                 position = data["position"]
                 junction = Junction(str(data["id"]), (float(position[0]), float(position[1])))

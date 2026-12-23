@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from time import perf_counter
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal, Slot
 
@@ -31,11 +32,14 @@ class _SimulationWorker(QRunnable):
         self.snapshot = snapshot
         self.solver_fn = solver_fn
         self.signals = _WorkerSignals()
+        self.elapsed_ms = 0.0
 
     @Slot()
     def run(self) -> None:
         try:
+            start = perf_counter()
             result = self.solver_fn(self.snapshot)
+            self.elapsed_ms = (perf_counter() - start) * 1000
         except (CircuitSimulationError, ValueError) as exc:
             self.signals.failed.emit(self.generation, str(exc))
             return
@@ -64,6 +68,7 @@ class SimulationController(QObject):
         super().__init__(parent)
         self.solver_fn = solver_fn
         self.current_revision = -1
+        self.last_solve_ms = 0.0
         self._generation = 0
         self._pending: tuple[int, int, CircuitSnapshot] | None = None
         self._workers: dict[int, _SimulationWorker] = {}
@@ -106,6 +111,7 @@ class SimulationController(QObject):
     def _deliver_result(self, generation: int, result: SimulationResult) -> None:
         worker = self._finished_worker(generation)
         if worker is not None:
+            self.last_solve_ms = worker.elapsed_ms
             self.result_ready.emit(worker.revision, result)
 
     @Slot(int, str)

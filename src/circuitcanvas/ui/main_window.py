@@ -9,51 +9,109 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QPointF, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QCloseEvent, QGuiApplication, QKeySequence, QShowEvent
+from PySide6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QGuiApplication,
+    QKeySequence,
+    QResizeEvent,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
+    QLabel,
     QMainWindow,
     QMessageBox,
     QSizePolicy,
     QSplitter,
     QTabWidget,
     QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from circuitcanvas.domain.circuit import Circuit, CircuitSnapshot
+from circuitcanvas.domain.components import Capacitor, Inductor, Switch
 from circuitcanvas.domain.layout import BATTERY_POSITION
 from circuitcanvas.domain.serialization import CircuitFileError, load_circuit, save_circuit
 from circuitcanvas.examples import EXAMPLES, Example, load_example
 from circuitcanvas.solver.equations import EquationLine, build_equation_report
 from circuitcanvas.solver.results import BranchResult, SimulationResult
-from circuitcanvas.solver.validation import Diagnostic
+from circuitcanvas.solver.validation import Diagnostic, blocking_parts, bypassing_ammeters
 from circuitcanvas.solver.wire_flow import reconstruct_wire_flows
+from circuitcanvas.study.notation import (
+    TypedCircuit,
+    build_circuit,
+    parse_circuit,
+    write_circuit,
+)
+from circuitcanvas.study.worked import solve_by_hand
 
 from .analysis_panel import AnalysisPanel
+from .circuit_bar import CircuitBar
 from .circuit_scene import CircuitScene, CircuitView
 from .details_panel import DetailsPanel
 from .equation_panel import EquationPanel
 from .export import export_all_branches_csv, export_branch_csv, export_scene_png
 from .formatting import format_si
+from .goal_dialog import GoalDialog
 from .help import ABOUT_HTML, QUICK_START_HTML, HelpDialog, shortcuts_html
 from .icons import icon
 from .inspector import ComponentInspector
-from .messages import describe, describe_bypassed
+from .messages import (
+    describe,
+    describe_blocked,
+    describe_bypassed,
+    describe_bypassing_ammeters,
+    describe_open_switches,
+)
 from .palette import ComponentPalette
 from .playback import PlaybackController
+from .report import export_solution_pdf
+from .session_store import Recovery, SessionStore
 from .simulation_controller import SimulationController
+from .solution_html import solution_text
 from .theme import KIND_NAMES
 from .time_bar import TimeBar
+
+
+def _same_electrics(left: CircuitSnapshot, right: CircuitSnapshot) -> bool:
+    """Whether two snapshots are the same circuit, however differently laid out."""
+
+    def parts(snapshot: CircuitSnapshot) -> tuple[object, ...]:
+        return tuple(
+            (part.id, part.kind, part.node_a, part.node_b, part.value)
+            for part in snapshot.components
+        )
+
+    return (
+        left.source == right.source
+        and left.settings == right.settings
+        and left.nodes == right.nodes
+        and parts(left) == parts(right)
+    )
 
 
 class MainWindow(QMainWindow):
     """Canvas in the middle, components on the left, details on the right, graphs below."""
 
-    def __init__(self, *, debounce_ms: int = 150) -> None:
+    #: How often unsaved work is copied to the autosave file.
+    AUTOSAVE_MS = 30_000
+
+    def __init__(
+        self,
+        *,
+        debounce_ms: int = 150,
+        store: SessionStore | None = None,
+        autosave_ms: int | None = None,
+    ) -> None:
         super().__init__()
+        # Recent files and autosave. Without a store nothing is written to disk.
+        self.store = store if store is not None else SessionStore()
+        #: A recovered autosave counts as unsaved work until it is saved.
+        self._recovered = False
         self.setMinimumSize(1000, 640)
         self._fit_to_screen(1440, 900)
         self.circuit = Circuit.starter_loop(12.0)
@@ -67,11 +125,13 @@ class MainWindow(QMainWindow):
         self._source_edit_session = 0
         self._untitled_name = "Untitled"
         self._help_dialog: HelpDialog | None = None
+        self._goal_dialog: GoalDialog | None = None
         self._initial_fit_done = False
 
         self.scene = CircuitScene(self.circuit)
         self.view = CircuitView(self.scene)
         self.analysis = AnalysisPanel()
+        self.circuit_bar = CircuitBar()
         self.component_palette = ComponentPalette()
         self.inspector = ComponentInspector()
         self.details = DetailsPanel(self.inspector)
@@ -83,16 +143,24 @@ class MainWindow(QMainWindow):
         self.playback = PlaybackController(self)
 
         self._build_actions()
-        self._build_toolbar()
         self._build_menus()
+        self._build_toolbar()
+        self._build_status_bar()
         self._build_layout()
         self._connect_signals()
-        # Shows hints on hover and confirmations such as "Saved …".
-        self.statusBar().setSizeGripEnabled(False)
         self._update_title()
         self.details.set_status("info", "Working out the circuit…")
         self.details.clear_readings(0)
         self._request_solve(self.circuit.revision, self.circuit.snapshot())
+
+        self.autosave_timer = QTimer(self)
+        self.autosave_timer.setInterval(self.AUTOSAVE_MS if autosave_ms is None else autosave_ms)
+        self.autosave_timer.timeout.connect(self.autosave_now)
+        # Work left by an earlier session must not be overwritten (or, as this
+        # window is still clean, deleted) before the student is asked about it.
+        self._recovery_settled = self.store.pending_recovery() is None
+        if self._recovery_settled:
+            self.autosave_timer.start()
 
     def _fit_to_screen(self, width: int, height: int) -> None:
         """Open at the preferred size, but never larger than the screen's free area."""
@@ -216,6 +284,32 @@ class MainWindow(QMainWindow):
             "or every component when nothing is selected",
             button_text="Export CSV",
         )
+        self.export_pdf_action = self._action(
+            "Export Solution (PDF)…",
+            self.export_pdf,
+            "Save the circuit with its answers and worked steps",
+        )
+        self.copy_solution_action = self._action(
+            "Copy Solution",
+            self.copy_solution,
+            "Copy the worked steps and answers as text",
+            ["Ctrl+Shift+C"],
+        )
+        self.type_circuit_action = self._action(
+            "Type a Circuit…",
+            self.circuit_bar.focus_text,
+            "Write the circuit as text, such as 12 V: 100 + (200 || 300)",
+            ["Ctrl+L"],
+        )
+        self.tidy_action = self._action(
+            "Tidy Layout", self.tidy_layout, "Redraw the circuit neatly, with the same parts"
+        )
+        self.find_value_action = self._action(
+            "Find a Value…",
+            self.find_value,
+            "Work backwards: which value gives the current, voltage or power you want",
+            ["Ctrl+F"],
+        )
         self.quit_action = self._action(
             "Quit CircuitCanvas", self.close, "Quit CircuitCanvas", [standard.Quit]
         )
@@ -239,12 +333,12 @@ class MainWindow(QMainWindow):
         self.addActions(self._all_actions())
 
     def _build_toolbar(self) -> None:
-        toolbar = QToolBar("Main")
+        self.toolbar = toolbar = QToolBar("Main")
         toolbar.setObjectName("mainToolbar")
         toolbar.setMovable(False)
         toolbar.setFloatable(False)
-        toolbar.setIconSize(QSize(20, 20))
-        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        toolbar.setIconSize(QSize(18, 18))
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         toolbar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
         self.addToolBar(toolbar)
         toolbar.addActions([self.new_action, self.open_action, self.save_action])
@@ -254,16 +348,68 @@ class MainWindow(QMainWindow):
         self.time_bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(self.time_bar)
         toolbar.addSeparator()
+        examples = QToolButton()
+        examples.setText("Examples")
+        examples.setIcon(icon("examples"))
+        examples.setToolButtonStyle(toolbar.toolButtonStyle())
+        examples.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        examples.setToolTip("Open an example circuit")
+        examples.setMenu(self.examples_menu)
+        toolbar.addWidget(examples)
         toolbar.addAction(self.quick_start_action)
-        help_button = toolbar.widgetForAction(self.quick_start_action)
-        if help_button is not None:
-            help_button.setProperty("toolButtonStyle", Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        # Leave the scrubber, speed, Examples and Help accessible on small laptops.
+        self.toolbar.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonIconOnly
+            if event.size().width() < 1160
+            else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+
+    def _build_status_bar(self) -> None:
+        bar = self.statusBar()
+        bar.setSizeGripEnabled(False)
+        self.state_label = QLabel()
+        self.method_label = QLabel()
+        self.samples_label = QLabel()
+        self.solve_time_label = QLabel()
+        self.solve_time_label.setToolTip("Time spent in the transient solver")
+        # Hover hints and file confirmations temporarily replace the state.
+        bar.addWidget(self.state_label, 1)
+        for label in (self.method_label, self.samples_label, self.solve_time_label):
+            label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
+            bar.addPermanentWidget(label)
+
+    def _update_status_bar(self, state: str) -> None:
+        self.state_label.setText(state)
+        result = self.current_result
+        self.play_action.setEnabled(result is not None)
+        for label in (self.method_label, self.samples_label, self.solve_time_label):
+            label.setVisible(result is not None)
+        if result is None:
+            self.method_label.clear()
+            self.samples_label.clear()
+            self.solve_time_label.clear()
+            return
+        method = self.circuit.settings.method
+        self.method_label.setText("Trapezoidal" if method == "trapezoidal" else "Backward Euler")
+        self.samples_label.setText(f"{len(result.time):,} samples")
+        self.solve_time_label.setText(f"Solve {self.controller.last_solve_ms:.1f} ms")
+
+    def _playing_changed(self, playing: bool) -> None:
+        self.time_bar.set_playing(playing)
+        if self.current_result is not None:
+            self.state_label.setText("Playing" if playing else "Solved")
 
     def _build_menus(self) -> None:
         menu_bar = self.menuBar()
 
         file_menu = menu_bar.addMenu("&File")
         file_menu.addActions([self.new_action, self.open_action])
+        self.recent_menu = file_menu.addMenu("Open Recent")
+        self.recent_menu.aboutToShow.connect(self._rebuild_recent_menu)
+        self._rebuild_recent_menu()
         self.examples_menu = file_menu.addMenu("Open Example")
         for example in EXAMPLES:
             action = self.examples_menu.addAction(example.title)
@@ -276,7 +422,9 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addActions([self.save_action, self.save_as_action])
         file_menu.addSeparator()
-        file_menu.addActions([self.export_png_action, self.export_csv_action])
+        file_menu.addActions(
+            [self.export_pdf_action, self.export_png_action, self.export_csv_action]
+        )
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
 
@@ -284,11 +432,18 @@ class MainWindow(QMainWindow):
         edit_menu.addActions([self.undo_action, self.redo_action])
         edit_menu.addSeparator()
         edit_menu.addActions([self.rotate_action, self.delete_action, self.deselect_action])
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.copy_solution_action)
 
         view_menu = menu_bar.addMenu("&View")
         view_menu.addActions([self.zoom_in_action, self.zoom_out_action, self.fit_action])
         view_menu.addSeparator()
         view_menu.addAction(self.play_action)
+
+        tools_menu = menu_bar.addMenu("&Tools")
+        tools_menu.addActions([self.type_circuit_action, self.tidy_action])
+        tools_menu.addSeparator()
+        tools_menu.addAction(self.find_value_action)
 
         help_menu = menu_bar.addMenu("&Help")
         help_menu.addActions([self.quick_start_action, self.shortcuts_action])
@@ -307,6 +462,9 @@ class MainWindow(QMainWindow):
             self.delete_action,
             self.deselect_action,
             self.play_action,
+            self.type_circuit_action,
+            self.find_value_action,
+            self.copy_solution_action,
             self.zoom_in_action,
             self.zoom_out_action,
             self.fit_action,
@@ -340,9 +498,15 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(self.component_palette)
 
         self.center_split = QSplitter(Qt.Orientation.Vertical)
-        self.center_split.setHandleWidth(1)
+        self.center_split.setHandleWidth(4)
         self.center_split.setChildrenCollapsible(False)
-        self.center_split.addWidget(self.view)
+        canvas = QWidget()
+        canvas_layout = QVBoxLayout(canvas)
+        canvas_layout.setContentsMargins(0, 0, 0, 0)
+        canvas_layout.setSpacing(0)
+        canvas_layout.addWidget(self.circuit_bar)
+        canvas_layout.addWidget(self.view, 1)
+        self.center_split.addWidget(canvas)
         # Two readable plots, their header and the numbers row, even on a 700 px screen.
         self.analysis.setMinimumHeight(270)
         self.center_split.addWidget(self.analysis)
@@ -358,7 +522,6 @@ class MainWindow(QMainWindow):
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(0, 0, 0, 0)
         self.sidebar_tabs = QTabWidget()
-        self.sidebar_tabs.setDocumentMode(True)
         self.sidebar_tabs.addTab(self.details, "Details")
         self.sidebar_tabs.addTab(self.equations, "Kirchhoff's laws")
         self.sidebar_tabs.setTabToolTip(0, "The circuit, or the component you selected")
@@ -368,7 +531,7 @@ class MainWindow(QMainWindow):
         side_layout.addWidget(self.sidebar_tabs)
 
         self.main_split = QSplitter(Qt.Orientation.Horizontal)
-        self.main_split.setHandleWidth(1)
+        self.main_split.setHandleWidth(4)
         self.main_split.setChildrenCollapsible(False)
         self.main_split.addWidget(self.center_split)
         self.main_split.addWidget(side)
@@ -379,6 +542,11 @@ class MainWindow(QMainWindow):
 
     def _connect_signals(self) -> None:
         self.component_palette.component_clicked.connect(self.add_component)
+        self.circuit_bar.build_requested.connect(self.build_typed)
+        self.circuit_bar.find_requested.connect(self.find_value)
+        self.analysis.steps.step_selected.connect(self.scene.highlight_parts)
+        self.analysis.copy_requested.connect(self.copy_solution)
+        self.analysis.pdf_requested.connect(self.export_pdf)
         self.scene.circuit_changed.connect(self._circuit_changed)
         self.scene.selection_changed.connect(self._selection_changed)
         self.scene.component_activated.connect(self.edit_component)
@@ -390,6 +558,7 @@ class MainWindow(QMainWindow):
         self.inspector.value_adjusted.connect(self._adjust_value)
         self.inspector.delete_requested.connect(self._delete_component)
         self.inspector.rotate_requested.connect(self.scene.rotate_component)
+        self.inspector.reverse_requested.connect(self.scene.reverse_component)
         self.inspector.parallel_requested.connect(self._duplicate_parallel)
         self.details.back_requested.connect(self.scene.clearSelection)
         self.source_voltage.valueChanged.connect(self._source_changed)
@@ -404,7 +573,7 @@ class MainWindow(QMainWindow):
         self.analysis.cursor_index_changed.connect(self._scrubbed)
         self.analysis.auto_span_requested.connect(self._use_auto_span)
         self.analysis.manual_span_requested.connect(self._use_manual_span)
-        self.playback.playing_changed.connect(self.time_bar.set_playing)
+        self.playback.playing_changed.connect(self._playing_changed)
         self.playback.animation_tick.connect(self.scene.advance_arrows)
         self.playback.time_index_changed.connect(self._show_time_index)
 
@@ -425,16 +594,96 @@ class MainWindow(QMainWindow):
         self.view.show_all_if_hidden()
         return component_id
 
+    # ----- Typing a circuit, tidying, and working backwards -----------------------------
+
+    def build_typed(self, typed: TypedCircuit) -> None:
+        """Draw a typed circuit in place of the current one, as one undoable edit."""
+        circuit = build_circuit(typed, self.circuit.source.voltage, self.circuit.settings)
+        self.scene.clearSelection()
+        self.scene.command_stack.replace_contents(circuit)
+        self._end_source_edit()
+        self._sync_source_control()
+        self.scene.rebuild()
+        self.view.fit_circuit()
+        self.view.setFocus()
+        self._circuit_changed(self.circuit.revision)
+
+    def tidy_layout(self) -> None:
+        text = write_circuit(self.circuit.snapshot())
+        if text is None:
+            self.statusBar().showMessage(
+                "Only circuits made of series and parallel parts can be tidied.", 6000
+            )
+            return
+        self.build_typed(parse_circuit(text))
+
+    def find_value(self) -> None:
+        if self.current_result is None or not self.circuit.components:
+            self.statusBar().showMessage("Complete the circuit first, then find a value.", 6000)
+            return
+        if self._goal_dialog is not None:
+            self._goal_dialog.close()
+        dialog = GoalDialog(self.circuit.snapshot(), self.scene.selected_component_id(), self)
+        dialog.value_chosen.connect(self._use_found_value)
+        self._goal_dialog = dialog
+        # Blocks edits to the circuit it is about, but returns at once.
+        dialog.open()
+
+    def _use_found_value(self, name: str, value: float) -> None:
+        if name == self.circuit.source.id:
+            self._end_source_edit()
+            self._source_changed(value)
+            self._end_source_edit()
+            self._sync_source_control()
+        else:
+            self._update_value(name, value)
+            self._selection_changed(self.scene.selected_component_id() or "")
+
+    def _refresh_solution(self) -> None:
+        snapshot = self._result_snapshot
+        if snapshot is None:
+            return
+        self.analysis.set_solution(solve_by_hand(snapshot), dynamic=self._changes_with_time())
+
+    def _changes_with_time(self) -> bool:
+        """Only capacitors and inductors make anything vary after the battery is connected."""
+        return any(
+            isinstance(part, Capacitor | Inductor) for part in self.circuit.components.values()
+        )
+
+    def copy_solution(self) -> None:
+        solution = self.analysis.steps.solution
+        if self.current_result is None or solution is None:
+            self.statusBar().showMessage("There is no worked solution to copy.", 6000)
+            return
+        QGuiApplication.clipboard().setText(
+            solution_text(solution, write_circuit(self.circuit.snapshot()))
+        )
+        self.statusBar().showMessage("Copied the steps and answers.", 4000)
+
     def _request_solve(self, revision: int, snapshot: CircuitSnapshot) -> None:
         """Ask for a new solve, remembering exactly which snapshot it is for."""
+        self.circuit_bar.show_circuit(write_circuit(snapshot), empty=not snapshot.components)
+        self._update_status_bar("Solving…")
         self._requested_snapshot = snapshot
         self.controller.request(revision, snapshot)
 
     def _circuit_changed(self, revision: int) -> None:
         self.circuit = self.scene.circuit
         self._update_title()
+        snapshot = self.circuit.snapshot()
+        if (
+            self.current_result is not None
+            and self._result_snapshot is not None
+            and _same_electrics(snapshot, self._result_snapshot)
+        ):
+            # Moved, rotated or rerouted: the numbers still hold, so keep them
+            # (and keep playing) instead of blanking everything for a re-solve.
+            self._result_snapshot = snapshot
+            self._show_time_index(self.current_time_index)
+            return
         self._show_recalculating()
-        self._request_solve(revision, self.circuit.snapshot())
+        self._request_solve(revision, snapshot)
 
     def _show_recalculating(self) -> None:
         """Retire the numbers of the circuit as it was until the edited one is solved.
@@ -449,6 +698,9 @@ class MainWindow(QMainWindow):
         self._result_snapshot = None
         self.playback.set_playing(False)
         self.scene.clear_results()
+        self.time_bar.clear()
+        self.equations.clear()
+        self.view.hide_banner()
         self.details.set_status("info", "Recalculating…")
         self.details.clear_readings(len(self.circuit.components), "Recalculating…")
         self.analysis.set_stale("Recalculating…")
@@ -466,10 +718,14 @@ class MainWindow(QMainWindow):
         self._update_readings()
 
     def edit_component(self, component_id: str) -> None:
-        """Select a component and put the cursor in its value field."""
+        """Select a component and put the cursor in its value field (a switch flips)."""
         if component_id not in self.scene.component_items:
             return
+        component = self.circuit.components[component_id]
         self.scene.select_only(component_id)
+        if isinstance(component, Switch):
+            self._update_value(component_id, 0.0 if component.closed else 1.0)
+            return
         self.sidebar_tabs.setCurrentWidget(self.details)
         self.inspector.focus_value()
 
@@ -572,33 +828,60 @@ class MainWindow(QMainWindow):
             return
         self.current_result = result
         self._result_snapshot = self._requested_snapshot
+        self._update_status_bar("Solved")
         index = len(result.time) - 1
         self.playback.set_timeline(samples=len(result.time), duration=float(result.time[-1]))
         self.time_bar.set_timeline(result.time)
         self.analysis.show_time_span(
-            float(result.time[-1]), auto=self.circuit.settings.auto_duration
+            float(result.time[-1]),
+            auto=self.circuit.settings.auto_duration,
+            shortened=bool(result.metrics.get("span_shortened", 0.0)),
         )
         self.scene.set_problem_components(())
-        solved = (
-            "✓ Circuit solved. Press <b>Play</b>, or drag the time slider at the top, "
-            "to watch it change after the battery is connected."
+        solved = "✓ Circuit solved. " + (
+            "Press <b>Play</b> or drag the time slider to watch it change."
+            if self._changes_with_time()
+            else "<b>Steps</b>, below the circuit, shows how to work it out by hand."
         )
-        bypassed = tuple(
-            component.id
-            for component in self.circuit.snapshot().components
-            if component.node_a == component.node_b
-        )
-        if bypassed:
+        note = self._zero_reading_note()
+        if note:
             # Solved, but a zero reading with no explanation looks like a bug.
-            note = describe_bypassed(bypassed)
             self.view.show_banner("info", note)
             self.details.set_status("info", f"{solved}<br><br>ℹ {note}")
         else:
             self.view.hide_banner()
             self.details.set_status("ok", solved)
         self._refresh_graph()
+        self._refresh_solution()
         self._show_time_index(index)
-        self._refresh_equations()
+        if not self._equations_visible():
+            self._refresh_equations()
+
+    def _zero_reading_note(self) -> str:
+        """Why some readings are zero: a bypassed part, an open switch, a voltmeter in series."""
+        snapshot = self.circuit.snapshot()
+        notes = []
+        ammeters, shorted = bypassing_ammeters(snapshot)
+        if ammeters:
+            notes.append(describe_bypassing_ammeters(ammeters, shorted))
+        bypassed = tuple(
+            component.id
+            for component in snapshot.components
+            if component.node_a == component.node_b
+        )
+        if bypassed:
+            notes.append(describe_bypassed(bypassed))
+        open_switches = tuple(
+            component.id
+            for component in snapshot.components
+            if isinstance(component, Switch) and not component.closed
+        )
+        blockers = blocking_parts(snapshot)
+        if blockers:
+            notes.append(describe_blocked(blockers, open_switches))
+        elif open_switches:
+            notes.append(describe_open_switches(open_switches))
+        return " ".join(notes)
 
     def _apply_diagnostics(self, revision: int, diagnostics: tuple[Diagnostic, ...]) -> None:
         if revision != self.circuit.revision:
@@ -617,6 +900,7 @@ class MainWindow(QMainWindow):
         else:
             self.view.hide_banner()
         mark = "⚠ " if problem.kind == "problem" else ""
+        self._update_status_bar("Check circuit" if problem.kind == "problem" else "Ready")
         self.details.set_status(problem.kind, mark + problem.text)
         self.details.clear_readings(
             len(self.circuit.components), "No readings until the circuit is complete"
@@ -693,6 +977,8 @@ class MainWindow(QMainWindow):
         if result is None:
             return ""
         index = self.current_time_index
+        if not self._changes_with_time():
+            return "The same at every moment"
         moment = f"At t = {format_si(float(result.time[index]), 's', digits=3)}"
         return moment + (" (end of the time span)" if index == len(result.time) - 1 else "")
 
@@ -712,6 +998,7 @@ class MainWindow(QMainWindow):
                 format_si(float(branch.power[index]), "W"),
                 format_si(float(branch.energy[index]), "J"),
             )
+        solution = self.analysis.steps.solution
         energy = sum(float(branch.energy[index]) for branch in result.branches.values())
         self.details.set_circuit_readings(
             when,
@@ -719,6 +1006,13 @@ class MainWindow(QMainWindow):
             format_si(-float(result.source_power[index]), "W"),
             format_si(energy, "J"),
             len(self.circuit.components),
+            resistance=(
+                None
+                if solution is None or not solution.resistive
+                else format_si(solution.equivalent_resistance, "Ω")
+                if solution.equivalent_resistance is not None
+                else "—"
+            ),
         )
 
     def undo(self) -> None:
@@ -739,7 +1033,89 @@ class MainWindow(QMainWindow):
 
     @property
     def has_unsaved_changes(self) -> bool:
-        return not self.scene.command_stack.is_clean
+        return self._recovered or not self.scene.command_stack.is_clean
+
+    # ----- Recent files and autosave ------------------------------------------------
+
+    def _rebuild_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        recent = self.store.recent_files()
+        for path in recent:
+            action = self.recent_menu.addAction(path.name)
+            action.setToolTip(str(path))
+            action.setStatusTip(str(path))
+            action.triggered.connect(lambda checked=False, chosen=path: self.open_recent(chosen))
+        if not recent:
+            empty = self.recent_menu.addAction("No recent files")
+            empty.setEnabled(False)
+            return
+        self.recent_menu.addSeparator()
+        self.recent_menu.addAction("Clear Recent Files", self._clear_recent)
+        self.recent_menu.setToolTipsVisible(True)
+
+    def _clear_recent(self) -> None:
+        self.store.clear_recent()
+        self._rebuild_recent_menu()
+
+    def open_recent(self, path: Path) -> bool:
+        if not path.exists():
+            QMessageBox.warning(self, "File not found", f"{path} is no longer there.")
+            self._rebuild_recent_menu()
+            return False
+        return self.open_document(path)
+
+    def _document_name(self) -> str:
+        return self._current_path.name if self._current_path is not None else self._untitled_name
+
+    def autosave_now(self) -> None:
+        """Copy unsaved work aside, so a crash or flat battery loses a minute at most."""
+        if not self._recovery_settled:
+            return  # The earlier session's copy is still waiting for an answer.
+        if self.has_unsaved_changes:
+            self.store.write_autosave(self.circuit, self._current_path, self._document_name())
+        else:
+            self.store.clear_autosave()
+
+    def _ask_recover(self, recovery: Recovery) -> bool:
+        """Ask whether to restore unsaved work. Tests replace this to avoid a dialog."""
+        answer = QMessageBox.question(
+            self,
+            "Recover unsaved work?",
+            f"CircuitCanvas closed before you saved {recovery.name}.\n\n"
+            "Do you want to continue where you left off?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def offer_recovery(self) -> bool:
+        """At start-up, offer back the work an earlier session never saved."""
+        try:
+            return self._offer_recovery()
+        finally:
+            self._recovery_settled = True
+            if not self.autosave_timer.isActive():
+                self.autosave_timer.start()
+
+    def _offer_recovery(self) -> bool:
+        recovery = self.store.pending_recovery()
+        if recovery is None:
+            return False
+        if not self._ask_recover(recovery):
+            self.store.clear_autosave()
+            return False
+        try:
+            circuit = load_circuit(recovery.autosave)
+        except CircuitFileError:
+            self.store.clear_autosave()
+            return False
+        self._replace_circuit(circuit)
+        self._current_path = recovery.source
+        self._untitled_name = recovery.name
+        self._recovered = True
+        self._update_title()
+        self.statusBar().showMessage("Recovered your unsaved work. Save it to keep it.", 8000)
+        return True
 
     def _update_title(self) -> None:
         name = self._current_path.name if self._current_path is not None else self._untitled_name
@@ -769,11 +1145,19 @@ class MainWindow(QMainWindow):
         answer = self._ask_save_changes()
         if answer == QMessageBox.StandardButton.Save:
             return self.save_file()
-        return answer == QMessageBox.StandardButton.Discard
+        if answer == QMessageBox.StandardButton.Discard:
+            # Thrown away on purpose: a crash now must not offer it back.
+            if self._recovery_settled:
+                self.store.clear_autosave()
+            return True
+        return False
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._confirm_discard_changes():
             self.playback.set_playing(False)
+            self.autosave_timer.stop()
+            # Closed on purpose, saved or discarded: nothing left to recover.
+            self.store.clear_autosave()
             event.accept()
         else:
             event.ignore()
@@ -784,6 +1168,8 @@ class MainWindow(QMainWindow):
             self._initial_fit_done = True
             # Wait for the splitters to settle so the fit uses the final canvas size.
             QTimer.singleShot(0, self.view, self.view.fit_circuit)
+            # Not the text field, or single-key shortcuts such as R would be typed there.
+            self.view.setFocus()
 
     def reset_circuit(self) -> None:
         if not self._confirm_discard_changes():
@@ -793,7 +1179,10 @@ class MainWindow(QMainWindow):
         self._replace_circuit(Circuit.starter_loop(self.source_voltage.value()))
 
     def _replace_circuit(self, circuit: Circuit) -> None:
+        self._recovered = False
         self.circuit = circuit
+        self.details.clear_readings(len(circuit.components), "Recalculating…")
+        self.details.set_status("info", "Recalculating…")
         self.current_result = None
         self._result_snapshot = None
         self.playback.set_playing(False)
@@ -841,7 +1230,10 @@ class MainWindow(QMainWindow):
             )
             return False
         self._current_path = path
+        self._recovered = False
         self.scene.command_stack.mark_clean()
+        self.store.add_recent(path)
+        self.store.clear_autosave()
         self._update_title()
         self.statusBar().showMessage(f"Saved {path.name}", 4000)
         return True
@@ -867,7 +1259,8 @@ class MainWindow(QMainWindow):
         self._current_path = None
         self._untitled_name = f"{example.title} (example)"
         self._replace_circuit(circuit)
-        self.statusBar().showMessage(example.description, 8000)
+        # Keep longer explanations legible beside the permanent solver readouts.
+        self.statusBar().showMessage(f"Opened {example.title}", 3000)
         return True
 
     def open_document(self, path: Path) -> bool:
@@ -884,6 +1277,7 @@ class MainWindow(QMainWindow):
             return False
         self._replace_circuit(circuit)
         self._current_path = path
+        self.store.add_recent(path)
         self._update_title()
         return True
 
@@ -899,6 +1293,38 @@ class MainWindow(QMainWindow):
             export_scene_png(filename, self.scene)
         except OSError as exc:
             QMessageBox.warning(self, "Could not export image", str(exc))
+            return
+        self.statusBar().showMessage(f"Exported {Path(filename).name}", 4000)
+
+    def export_pdf(self) -> None:
+        solution = self.analysis.steps.solution
+        if self.current_result is None or solution is None:
+            QMessageBox.information(
+                self,
+                "No worked solution",
+                "There are no steps to export for this circuit. Complete it first; circuits "
+                "with several capacitors or inductors have graphs instead of steps.",
+            )
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Export solution", "solution.pdf", "PDF document (*.pdf)"
+        )
+        if not filename:
+            return
+        # The picture should show the circuit, not what happens to be selected.
+        self.scene.clearSelection()
+        self.scene.highlight_parts(())
+        name = Path(self._document_name()).stem
+        try:
+            export_solution_pdf(
+                filename,
+                self.scene,
+                solution,
+                title="Circuit solution" if name.startswith("Untitled") else name,
+                typed=write_circuit(self.circuit.snapshot()),
+            )
+        except OSError as exc:
+            QMessageBox.warning(self, "Could not export solution", str(exc))
             return
         self.statusBar().showMessage(f"Exported {Path(filename).name}", 4000)
 

@@ -6,9 +6,11 @@ from collections import defaultdict
 from collections.abc import Callable, Hashable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from typing import Literal
 
 from circuitcanvas.domain.circuit import Circuit, SimulationSettings
 from circuitcanvas.domain.components import (
+    Battery,
     Component,
     ComponentKind,
     VoltageSource,
@@ -19,10 +21,17 @@ from circuitcanvas.domain.layout import endpoint_position, simplify_polyline, te
 from circuitcanvas.domain.netlist import derive_connectivity
 from circuitcanvas.domain.wiring import EndpointRef, Junction, JunctionRef, Point, TerminalRef, Wire
 
-_PREFIX = {
+#: What automatic names start with: R1, C1, LP1, …
+KIND_PREFIX = {
     ComponentKind.RESISTOR: "R",
     ComponentKind.CAPACITOR: "C",
     ComponentKind.INDUCTOR: "L",
+    ComponentKind.LAMP: "LP",
+    ComponentKind.BATTERY: "B",
+    ComponentKind.AMMETER: "A",
+    # "V" would clash with the main battery, V1.
+    ComponentKind.VOLTMETER: "VM",
+    ComponentKind.SWITCH: "S",
 }
 
 
@@ -38,7 +47,7 @@ def insert_series(
 ) -> str:
     """Insert a new component across the opening or after an existing component."""
     component_kind = _kind(kind)
-    component_id = circuit.next_id(_PREFIX[component_kind])
+    component_id = circuit.next_id(KIND_PREFIX[component_kind])
     if target_edge == circuit.open_edge and circuit.open_edge is not None:
         node_a, node_b = circuit.entry_nodes
         circuit.open_edge = None
@@ -67,7 +76,7 @@ def add_parallel(
     except KeyError:
         raise KeyError(target_component_id) from None
     component_kind = _kind(kind)
-    component_id = circuit.next_id(_PREFIX[component_kind])
+    component_id = circuit.next_id(KIND_PREFIX[component_kind])
     circuit.add_component(
         make_component(component_kind, component_id, target.node_a, target.node_b, value)
     )
@@ -414,6 +423,10 @@ class CircuitCommandStack:
         self._merge_key = merge_key
         return result
 
+    def replace_contents(self, other: Circuit) -> None:
+        """Swap in a whole new circuit as one edit, so Undo brings the old one back."""
+        self._execute(lambda: _CircuitState.capture(other).restore(self.circuit))
+
     def mark_clean(self) -> None:
         """Remember the current state as saved."""
         self._clean_state = self._states[self._index]
@@ -476,7 +489,7 @@ class CircuitCommandStack:
         component_kind = _kind(kind)
 
         def operation() -> str:
-            component_id = self.circuit.next_id(_PREFIX[component_kind])
+            component_id = self.circuit.next_id(KIND_PREFIX[component_kind])
             self.circuit.add_component(
                 make_component(
                     component_kind,
@@ -552,7 +565,7 @@ class CircuitCommandStack:
 
         def operation() -> str:
             original = self.circuit.wires[wire_id]
-            component_id = self.circuit.next_id(_PREFIX[component_kind])
+            component_id = self.circuit.next_id(KIND_PREFIX[component_kind])
             self.circuit.add_component(
                 make_component(
                     component_kind,
@@ -614,17 +627,27 @@ class CircuitCommandStack:
         start_route: tuple[Point, ...],
         end_route: tuple[Point, ...],
     ) -> None:
-        """Swap one wire for wire → component → wire, keeping both original ends."""
+        """Swap one wire for wire → component → wire, keeping both original ends.
+
+        A battery is turned round so its + end faces where the wire goes. Wires run
+        on from the main battery's + end as a loop is built, so the new battery then
+        adds to it instead of working against it (``reverse_component`` turns it).
+        """
+        first: Literal["a", "b"] = "a"
+        second: Literal["a", "b"] = "b"
+        if isinstance(self.circuit.components[component_id], Battery):
+            first, second = "b", "a"
+            rotation += 180
         self.circuit.positions[component_id] = position
         self.circuit.rotations[component_id] = rotation % 360
         del self.circuit.wires[original.id]
         start_wire_id = self.circuit.next_wire_id()
         end_wire_id = self.circuit.next_wire_id()
         self.circuit.wires[start_wire_id] = Wire(
-            start_wire_id, original.start, TerminalRef(component_id, "a"), start_route
+            start_wire_id, original.start, TerminalRef(component_id, first), start_route
         )
         self.circuit.wires[end_wire_id] = Wire(
-            end_wire_id, TerminalRef(component_id, "b"), original.end, end_route
+            end_wire_id, TerminalRef(component_id, second), original.end, end_route
         )
         self.circuit.touch()
 
@@ -644,7 +667,7 @@ class CircuitCommandStack:
         def operation() -> str:
             if target_component_id not in self.circuit.components:
                 raise KeyError(target_component_id)
-            component_id = self.circuit.next_id(_PREFIX[component_kind])
+            component_id = self.circuit.next_id(KIND_PREFIX[component_kind])
             self.circuit.add_component(
                 make_component(
                     component_kind,
@@ -721,6 +744,34 @@ class CircuitCommandStack:
             component = self.circuit.components[component_id]
             current = self.circuit.rotations.get(component_id, component.rotation)
             self.circuit.rotations[component_id] = (current + 90) % 360
+            self.circuit.touch()
+
+        self._execute(operation)
+
+    def reverse_component(self, component_id: str) -> None:
+        """Turn a part round end for end: its wires swap terminals, so a battery
+        that helped the main battery now works against it (and back again).
+
+        Rotating only changes the drawing; the wires stay on the same terminals.
+        """
+
+        def operation() -> None:
+            component = self.circuit.components[component_id]
+            swap: dict[EndpointRef, EndpointRef] = {
+                TerminalRef(component_id, "a"): TerminalRef(component_id, "b"),
+                TerminalRef(component_id, "b"): TerminalRef(component_id, "a"),
+            }
+            for wire_id, wire in list(self.circuit.wires.items()):
+                start = swap.get(wire.start, wire.start)
+                end = swap.get(wire.end, wire.end)
+                if (start, end) != (wire.start, wire.end):
+                    self.circuit.wires[wire_id] = replace(wire, start=start, end=end)
+            if not self.circuit.wires:
+                self.circuit.replace_component(
+                    component.with_endpoints(component.node_b, component.node_a)
+                )
+            current = self.circuit.rotations.get(component_id, component.rotation)
+            self.circuit.rotations[component_id] = (current + 180) % 360
             self.circuit.touch()
 
         self._execute(operation)

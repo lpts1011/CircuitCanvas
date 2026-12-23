@@ -22,6 +22,8 @@ BASE_UNITS = {
     "resistor": "Ω",
     "capacitor": "F",
     "inductor": "H",
+    "lamp": "Ω",
+    "battery": "V",
 }
 
 
@@ -46,6 +48,11 @@ def format_si(value: float, unit: str, *, digits: int = 4, zero_below: float = 1
 
 
 def format_component_value(kind: str, value: float) -> str:
+    """The part's setting as shown on its card: "4.7 kΩ", "closed", or "" for a meter."""
+    if kind == "switch":
+        return "closed" if value >= 0.5 else "open"
+    if kind not in BASE_UNITS:
+        return ""
     return format_si(value, BASE_UNITS[kind], zero_below=0.0)
 
 

@@ -64,3 +64,25 @@ def test_report_refresh_preserves_selected_equation(qtbot) -> None:
     panel.set_report(sample_report())
 
     assert "V_V1 - V_R1" in panel.visible_text()
+
+
+def test_scrubbing_updates_balance_without_reopening_collapsed_groups(qtbot) -> None:
+    from dataclasses import replace
+
+    panel = EquationPanel()
+    qtbot.addWidget(panel)
+    report = sample_report()
+    panel.set_report(report)
+    panel.select_equation("KVL1")
+    selected = panel.tree.currentItem()
+    panel.tree.topLevelItem(0).setExpanded(False)
+    changed = replace(report.kvl[0], residual=1.0, substituted="12 - 11 = 1")
+
+    panel.set_report(replace(report, kvl=(changed,)))
+
+    assert panel.tree.currentItem() is selected
+    assert not panel.tree.topLevelItem(0).isExpanded()
+    assert selected.text(0).startswith("⚠")
+    assert changed.substituted in panel.visible_text()
+    panel.set_report(report)
+    assert selected.text(0).startswith("✓")

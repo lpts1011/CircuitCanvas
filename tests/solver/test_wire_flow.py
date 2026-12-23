@@ -60,3 +60,25 @@ def test_reactive_wire_flows_use_kirchhoff_consistent_time_sample() -> None:
     flows = reconstruct_wire_flows(snapshot, simulate(snapshot), 20)
 
     assert max(flows.net_residuals.values()) < 1e-9
+
+
+def test_wire_map_reuses_only_topology_and_splits_redundant_paths() -> None:
+    from dataclasses import replace
+
+    from circuitcanvas.domain.wiring import Wire
+
+    circuit = parallel_series_wired_circuit()
+    first = circuit.wires["W1"]
+    circuit.wires["W6"] = Wire("W6", first.start, first.end)
+    snapshot = circuit.snapshot()
+    result = simulate(snapshot)
+    assert reconstruct_wire_flows(snapshot, result, 0).currents["W6"] == 0
+    flows = reconstruct_wire_flows(snapshot, result, -1)
+    assert flows.currents["W6"] == pytest.approx(0.085 / 2)
+    assert flows.currents["W1"] == pytest.approx(flows.currents["W6"])
+    assert max(flows.net_residuals.values()) < 1e-9
+
+    # A different document can use the same revision and wire IDs.
+    reversed_wire = Wire("W6", first.end, first.start)
+    changed = replace(snapshot, wires=(*snapshot.wires[:-1], reversed_wire))
+    assert reconstruct_wire_flows(changed, result, -1).currents["W6"] == pytest.approx(-0.085 / 2)
