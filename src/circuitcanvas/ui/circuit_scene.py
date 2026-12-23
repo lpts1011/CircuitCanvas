@@ -55,7 +55,7 @@ from .routing import (
     project_to_polyline,
     split_polyline,
 )
-from .theme import DANGER, INFO_TEXT, KIND_NAMES, PALETTE_KINDS, WARNING_TEXT
+from .theme import DANGER, GRID, INFO_TEXT, KIND_NAMES, PALETTE_KINDS, SURFACE, WARNING_TEXT, WIRE
 from .wire_items import JunctionItem, RouteHandleItem, TerminalItem, WireItem
 
 DEFAULT_VALUES = {
@@ -106,8 +106,8 @@ class CircuitScene(QGraphicsScene):
 
     def drawBackground(self, painter: QPainter, rect: QRectF | QRect) -> None:
         rect_f = QRectF(rect)
-        painter.fillRect(rect_f, QColor("#f8fafc"))
-        painter.setPen(QPen(QColor("#e5eaf1"), 1))
+        painter.fillRect(rect_f, QColor(SURFACE))
+        painter.setPen(QPen(QColor(GRID), 1))
         spacing = 24
         left = int(rect_f.left()) - int(rect_f.left()) % spacing
         top = int(rect_f.top()) - int(rect_f.top()) % spacing
@@ -165,7 +165,7 @@ class CircuitScene(QGraphicsScene):
         self.battery_item.setPos(90, battery_center)
         self.addItem(self.battery_item)
 
-        wire_pen = QPen(QColor("#334155"), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        wire_pen = QPen(QColor(WIRE), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         self.addLine(90, top_rail, 170, top_rail, wire_pen)
         self.addLine(90, bottom_rail, right_rail, bottom_rail, wire_pen)
         self.addLine(right_rail, top_rail, right_rail, bottom_rail, wire_pen)
@@ -987,7 +987,10 @@ class CircuitScene(QGraphicsScene):
 
     def highlight_equation(self, line: EquationLine | None) -> None:
         """Outline the elements of an equation without touching the selection."""
-        self.highlighted_components = set(line.component_ids) if line is not None else set()
+        self.highlight_parts(line.component_ids if line is not None else ())
+
+    def highlight_parts(self, component_ids: tuple[str, ...]) -> None:
+        self.highlighted_components = set(component_ids)
         self._apply_highlight()
 
     def _apply_highlight(self) -> None:
@@ -1342,10 +1345,11 @@ class CircuitView(QGraphicsView):
 
     def __init__(self, scene: CircuitScene, parent: QWidget | None = None) -> None:
         super().__init__(scene, parent)
+        self.setObjectName("circuitView")
         self.setAcceptDrops(True)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
-        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+        self.setCacheMode(QGraphicsView.CacheModeFlag.CacheBackground)
         self.setFrameShape(QFrame.Shape.NoFrame)
         # Scrolling and dragging still pan; the bars themselves are only clutter here.
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -1567,8 +1571,16 @@ class CircuitView(QGraphicsView):
             # Leave room for the problem banner so it never covers the circuit.
             reserve = (self.banner.height() + 16) / max(self.zoom_level, 1e-6)
             bounds = bounds.adjusted(0, -reserve, 0, 0)
-            self.resetTransform()
-            self.fitInView(bounds, Qt.AspectRatioMode.KeepAspectRatio)
+        self._show_whole(bounds)
+        circuit = self.mapFromScene(scene.itemsBoundingRect()).boundingRect()
+        if circuit.intersects(self.controls.geometry()):
+            # Likewise for the zoom buttons in the corner.
+            covered = circuit.bottom() - self.controls.geometry().top() + 8
+            self._show_whole(bounds.adjusted(0, 0, 0, 2 * covered / max(self.zoom_level, 1e-6)))
+
+    def _show_whole(self, bounds: QRectF) -> None:
+        self.resetTransform()
+        self.fitInView(bounds, Qt.AspectRatioMode.KeepAspectRatio)
         fitted = self.zoom_level
         clamped = min(1.0, max(self.MIN_ZOOM, fitted))
         if not math.isclose(clamped, fitted, rel_tol=1e-9):

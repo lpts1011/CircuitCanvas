@@ -9,9 +9,12 @@ CircuitCanvas separates the electrical model, solver, and user interface so each
 | `domain` | Components, terminal/junction wiring, settings, snapshots, JSON persistence | No |
 | `commands` | Atomic topology/layout/value edits and complete undo state | No |
 | `solver` | Validation, netlist derivation, MNA, equations, wire flow, integration | No |
+| `study` | Worked solutions, circuits as text and their layout, finding a value | No |
 | `ui` | Free canvas, equation browser, animation, plots, export, background work | Yes |
 
 The solver accepts `CircuitSnapshot`, an immutable representation of source, nodes, components, settings, and revision. It never reads coordinates from the graphics scene. The scene refers to components through stable IDs and never treats nearby pixels as electrical connectivity.
+
+`study` turns the same snapshot into what a student needs. `worked` reduces the circuit as a graph of branches and records each step; before anything is shown, its currents must match `solver.steady`, the independent matrix solution of the final state. `notation` reads and writes `12 V: 100 + (200 || 300)` and lays typed circuits out as a tidy loop. `goal` searches a part's whole range of values for every one that meets a target.
 
 ## Edit-to-result sequence
 

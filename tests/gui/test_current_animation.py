@@ -79,3 +79,20 @@ def test_short_wires_carry_fewer_arrows_than_long_ones(qtbot) -> None:
     positions = sorted(long.arrow_positions())
     gaps = [right - left for left, right in zip(positions, positions[1:], strict=False)]
     assert all(abs(gap - 1 / 8) < 1e-9 for gap in gaps)
+
+
+def test_playback_accounts_for_delayed_frames_and_excludes_paused_time(qtbot, monkeypatch) -> None:
+    from circuitcanvas.ui import playback
+
+    clock = iter([100.0, 101.5, 120.0, 121.5])
+    monkeypatch.setattr(playback, "monotonic", lambda: next(clock))
+    player = PlaybackController()
+    player.set_timeline(samples=601, duration=0.1)
+    player.set_playing(True)
+    player._tick()
+    assert player.index == 150
+    player.set_playing(False)
+    player.set_playing(True)
+    player._tick()
+    assert player.index == 300
+    player.set_playing(False)

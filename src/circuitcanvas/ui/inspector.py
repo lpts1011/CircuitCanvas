@@ -27,6 +27,7 @@ from circuitcanvas.domain.components import (
 )
 
 from .formatting import BASE_UNITS, format_component_value, format_si, parse_quantity
+from .theme import DANGER
 
 _UNITS = {
     "resistor": {"Ω": 1.0, "kΩ": 1e3, "MΩ": 1e6},
@@ -106,9 +107,7 @@ class ComponentInspector(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.heading = QLabel("SELECT A COMPONENT")
-        self.heading.setStyleSheet(
-            "font-size:11px;font-weight:700;color:#64748b;letter-spacing:1px"
-        )
+        self.heading.setObjectName("sectionTitle")
         layout.addWidget(self.heading)
         self.empty_hint = QLabel(
             "Click a component on the canvas to change its value, rotate it, "
@@ -116,7 +115,7 @@ class ComponentInspector(QWidget):
             "straight to its value."
         )
         self.empty_hint.setWordWrap(True)
-        self.empty_hint.setStyleSheet("color:#64748b;padding:6px 0")
+        self.empty_hint.setObjectName("muted")
         layout.addWidget(self.empty_hint)
 
         self.editor = QWidget()
@@ -137,7 +136,7 @@ class ComponentInspector(QWidget):
         self.reverse_button.clicked.connect(self._reverse)
         outer_layout.addWidget(self.reverse_button)
         self.note_label = WrappingLabel("")
-        self.note_label.setStyleSheet("color:#64748b;font-size:11px")
+        self.note_label.setObjectName("hint")
         outer_layout.addWidget(self.note_label)
 
         # Value field, unit, slider and messages: hidden for parts without a value.
@@ -167,21 +166,22 @@ class ComponentInspector(QWidget):
         self.slider.setToolTip("Drag to sweep the value on a logarithmic scale")
         editor_layout.addWidget(self.slider)
         self.range_label = QLabel("")
-        self.range_label.setStyleSheet("color:#94a3b8;font-size:10px")
+        self.range_label.setObjectName("hint")
         editor_layout.addWidget(self.range_label)
         self.error_label = QLabel("")
         self.error_label.setWordWrap(True)
-        self.error_label.setStyleSheet("color:#dc2626;font-size:11px")
+        self.error_label.setStyleSheet(f"color:{DANGER};font-size:12px")
         editor_layout.addWidget(self.error_label)
 
         row = QHBoxLayout()
+        row.setSpacing(4)
         self.parallel_button = QPushButton("Add parallel")
         self.parallel_button.setToolTip("Add a copy of this component connected in parallel")
         self.rotate_button = QPushButton("Rotate")
         self.rotate_button.setToolTip("Rotate 90° (R)")
         self.delete_button = QPushButton("Delete")
         self.delete_button.setToolTip("Remove this component (Delete or Backspace)")
-        self.delete_button.setStyleSheet("color:#dc2626")
+        self.delete_button.setStyleSheet(f"color:{DANGER}")
         row.addWidget(self.parallel_button)
         row.addWidget(self.rotate_button)
         row.addWidget(self.delete_button)

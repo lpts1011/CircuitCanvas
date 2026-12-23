@@ -133,6 +133,14 @@ where `B` is the oriented incidence matrix of each connected wire network, `q` i
 
 The arrow direction follows the sign of `f`; speed increases logarithmically with magnitude and arrows stop when the current is numerically zero or the simulation result is stale. In a closed loop made only of ideal wire, several segment-current assignments are physically equivalent, so the least-norm result is a visualization convention rather than an extra physical claim.
 
+## Final values and worked steps
+
+Long after the battery is connected \(\dot{x}=0\), so the final state solves \(Gx=b\) alone: every capacitor is a gap and every inductor a wire. It exists only if every natural frequency has a negative real part (an ideal LC loop rings for ever) and \(G\) fixes every node voltage (it does not for capacitors in series, whose split depends on how they charged). Otherwise no steps are shown.
+
+The worked solution never uses that matrix. It combines resistances in series and parallel; if one loop remains, \(I=\sum E/\sum R\), otherwise it writes the current law at each remaining node, treating nodes joined by a battery as one unknown plus an offset. The answer is then shared back out to each part. The steps are shown only if every resistor's current agrees with the matrix solution.
+
+For one capacitor or inductor, \(R_{eq}\) is the resistance between its terminals with each battery replaced by a wire, and \(\tau=R_{eq}C\) or \(L/R_{eq}\). For a series RLC loop \(\alpha=R/2L\) and \(\omega_0=1/\sqrt{LC}\); when \(\alpha<\omega_0\) the first peak is \(V(1+e^{-\alpha\pi/\omega_d})\) at \(t=\pi/\omega_d\).
+
 ## Analytical verification
 
 The automated suite compares simulated curves with closed forms.

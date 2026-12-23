@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 import numpy as np
@@ -20,6 +21,7 @@ from circuitcanvas.domain.components import (
     Voltmeter,
     conducts,
 )
+from circuitcanvas.ui.formatting import format_si
 
 from .mna import assemble
 from .results import SimulationResult
@@ -71,9 +73,9 @@ def _signed_expression(terms: list[tuple[int, str]]) -> str:
     return "".join(pieces) if pieces else "0"
 
 
-def _numeric_expression(terms: list[tuple[int, float]]) -> str:
+def _numeric_expression(terms: list[tuple[int, float]], unit: str) -> str:
     signed_values = [
-        (1 if sign * value >= 0.0 else -1, f"{abs(sign * value):.6g}") for sign, value in terms
+        (1 if sign * value >= 0.0 else -1, format_si(abs(value), unit)) for sign, value in terms
     ]
     return _signed_expression(signed_values)
 
@@ -87,15 +89,15 @@ def _edges(snapshot: CircuitSnapshot, result: SimulationResult, index: int) -> l
             return float(values[index] + values[previous]) / 2.0
         return float(values[index])
 
-    source_voltages = (
-        result.node_voltages[snapshot.source.node_a] - result.node_voltages[snapshot.source.node_b]
-    )
+    source_voltage = algebraic_value(
+        result.node_voltages[snapshot.source.node_a]
+    ) - algebraic_value(result.node_voltages[snapshot.source.node_b])
     edges = [
         _Edge(
             snapshot.source.id,
             snapshot.source.node_a,
             snapshot.source.node_b,
-            algebraic_value(source_voltages),
+            source_voltage,
             algebraic_value(result.source_current),
         )
     ]
@@ -144,7 +146,7 @@ def _kcl_lines(snapshot: CircuitSnapshot, edges: list[_Edge]) -> tuple[EquationL
                 f"KCL{number}",
                 "kcl",
                 f"{_signed_expression(terms)} = 0",
-                f"{_numeric_expression(values)} = 0",
+                f"{_numeric_expression(values, 'A')} = 0",
                 f"residual = {residual:.3g} A",
                 residual,
                 tuple(edge.id for _, edge in signed_edges),
@@ -226,7 +228,7 @@ def _kvl_lines(edges: list[_Edge]) -> tuple[EquationLine, ...]:
                 f"KVL{number}",
                 "kvl",
                 f"{_signed_expression(terms)} = 0",
-                f"{_numeric_expression(values)} = 0",
+                f"{_numeric_expression(values, 'V')} = 0",
                 f"residual = {residual:.3g} V",
                 residual,
                 component_ids,
@@ -249,25 +251,31 @@ def _law_lines(
         if isinstance(component, Resistor | Lamp):
             symbolic = f"V_{component.id} = {component.id}·I_{component.id}"
             residual = voltage - component.resistance * current
-            substituted = f"{voltage:.6g} V = {component.resistance:.6g} Ω · {current:.6g} A"
+            substituted = (
+                f"{format_si(voltage, 'V')} = {format_si(component.resistance, 'Ω')} · "
+                f"{format_si(current, 'A')}"
+            )
         elif isinstance(component, Battery):
             emf = component.voltage if index > 0 else 0.0
             symbolic = f"V_{component.id} = E_{component.id}"
             residual = voltage - emf
-            substituted = f"{voltage:.6g} V = {emf:.6g} V"
+            substituted = f"{format_si(voltage, 'V')} = {format_si(emf, 'V')}"
         elif isinstance(component, Ammeter) or (isinstance(component, Switch) and component.closed):
             symbolic = f"V_{component.id} = 0"
             residual = voltage if component.node_a != component.node_b else 0.0
-            substituted = f"{voltage:.6g} V = 0"
+            substituted = f"{format_si(voltage, 'V')} = 0"
         elif isinstance(component, Voltmeter | Switch):
             symbolic = f"I_{component.id} = 0"
             residual = current
-            substituted = f"{current:.6g} A = 0"
+            substituted = f"{format_si(current, 'A')} = 0"
         elif isinstance(component, Capacitor):
             symbolic = f"I_{component.id} = {component.id}·dv_{component.id}/dt"
             derivative = float(branch.voltage[index] - branch.voltage[previous]) / dt
             residual = current - component.capacitance * derivative
-            substituted = f"{current:.6g} A = {component.capacitance:.6g} F · {derivative:.6g} V/s"
+            substituted = (
+                f"{format_si(current, 'A')} = {format_si(component.capacitance, 'F')} · "
+                f"{format_si(derivative, 'V/s')}"
+            )
         else:
             symbolic = f"V_{component.id} = {component.id}·di_{component.id}/dt"
             derivative = float(branch.current[index] - branch.current[previous]) / dt
@@ -276,7 +284,8 @@ def _law_lines(
                 effective_voltage = float(branch.voltage[index] + branch.voltage[previous]) / 2.0
             residual = effective_voltage - component.inductance * derivative
             substituted = (
-                f"{effective_voltage:.6g} V = {component.inductance:.6g} H · {derivative:.6g} A/s"
+                f"{format_si(effective_voltage, 'V')} = {format_si(component.inductance, 'H')} · "
+                f"{format_si(derivative, 'A/s')}"
             )
         lines.append(
             EquationLine(
@@ -327,6 +336,12 @@ def _descriptor_text(snapshot: CircuitSnapshot) -> str:
     )
 
 
+@lru_cache(maxsize=1)
+def _system_text(snapshot: CircuitSnapshot) -> tuple[str, str]:
+    """The component equations and MNA matrices stay fixed during playback."""
+    return _differential_text(snapshot), _descriptor_text(snapshot)
+
+
 def build_equation_report(
     snapshot: CircuitSnapshot, result: SimulationResult, time_index: int
 ) -> EquationReport:
@@ -336,6 +351,5 @@ def build_equation_report(
         _kcl_lines(snapshot, edges),
         _kvl_lines(edges),
         _law_lines(snapshot, result, index),
-        _differential_text(snapshot),
-        _descriptor_text(snapshot),
+        *_system_text(snapshot),
     )

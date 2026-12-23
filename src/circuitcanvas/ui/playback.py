@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from time import monotonic
+
 from PySide6.QtCore import QObject, QTimer, Signal
 
 
@@ -28,6 +30,7 @@ class PlaybackController(QObject):
         self.speed = 1.0
         self.index = 0
         self._elapsed = 0.0
+        self._last_tick = 0.0
 
     def set_timeline(self, *, samples: int, duration: float) -> None:
         self.samples = samples
@@ -41,6 +44,7 @@ class PlaybackController(QObject):
     def seek(self, index: int) -> None:
         """Continue playback from a sample the user picked."""
         self.index = max(0, min(index, self.samples - 1))
+        self._last_tick = monotonic()
         self._elapsed = 0.0
 
     def set_playing(self, playing: bool) -> None:
@@ -49,13 +53,18 @@ class PlaybackController(QObject):
                 self.index = 0
                 self._elapsed = 0.0
                 self.time_index_changed.emit(self.index)
+            self._last_tick = monotonic()
             self.timer.start()
         else:
             self.timer.stop()
         self.playing_changed.emit(self.timer.isActive())
 
     def _tick(self) -> None:
-        frame_seconds = self.timer.interval() / 1000.0
+        # Qt can coalesce timeouts while rendering a busy circuit. Advance by
+        # real time so a delayed repaint does not slow the rest of playback.
+        now = monotonic()
+        frame_seconds = now - self._last_tick
+        self._last_tick = now
         self.animation_tick.emit(frame_seconds)
         if self.samples < 2:
             return
