@@ -176,7 +176,7 @@ On macOS this creates `dist/CircuitCanvas.app`; on Windows, `dist/CircuitCanvas/
    git push origin v0.6.0
    ```
 
-3. The [Release workflow](.github/workflows/release.yml) runs the checks, builds the macOS and Windows apps (and checks that each one starts), builds the Python wheel, and opens a **draft** GitHub Release with notes taken from the changelog. Review it and click **Publish**.
+3. The [Release workflow](.github/workflows/release.yml) runs the checks, builds the macOS and Windows apps (and checks that each one starts and solves circuits correctly, with and without its Rust library), builds the Python wheel, and opens a **draft** GitHub Release with notes taken from the changelog. Review it and click **Publish**.
 
 Running the workflow by hand from the Actions tab builds the apps as downloadable artifacts without creating a release.
 
