@@ -21,7 +21,6 @@ from PySide6.QtGui import (
     QColor,
     QGuiApplication,
     QImage,
-    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -41,11 +40,8 @@ def draw_icon(size: int = 1024) -> QImage:
 
     # Rounded-square body inside Apple's 824 px icon grid.
     body = QRectF(100, 100, 824, 824)
-    gradient = QLinearGradient(body.topLeft(), body.bottomLeft())
-    gradient.setColorAt(0.0, QColor("#1e3a8a"))
-    gradient.setColorAt(1.0, QColor("#0f172a"))
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(gradient)
+    painter.setBrush(QColor("#14286b"))
     painter.drawRoundedRect(body, 185, 185)
 
     left, right, top, bottom = 250.0, 774.0, 330.0, 700.0
