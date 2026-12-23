@@ -77,6 +77,8 @@ _WORDS = {
     "voltmeter": ComponentKind.VOLTMETER,
     "switch": ComponentKind.SWITCH,
 }
+#: The main battery's name, which may go before its voltage: ``V1 = 12 V: …``.
+_MAIN_NAME = re.compile(r"\s*(?:V1\b\s*=?)?", re.IGNORECASE)
 _PREFIX_KINDS = {prefix.upper(): kind for kind, prefix in KIND_PREFIX.items()}
 _TOKEN = re.compile(r"\s*(\|\||//|∥|[()+]|(?:[^()+|/∥]|(?<=[eE])\+)+)")
 _NAMED = re.compile(r"([A-Za-z]+)(\d*)\s*(?:=\s*(.*))?", re.DOTALL)
@@ -152,7 +154,7 @@ def parse_circuit(text: str) -> TypedCircuit:
     voltage = None
     head, colon, rest = text.partition(":")
     if colon:
-        voltage = _value(head.removeprefix("V1").strip().lstrip("="), ComponentKind.BATTERY)
+        voltage = _value(_MAIN_NAME.sub("", head, count=1), ComponentKind.BATTERY)
         text = rest
     tokens = []
     position = 0
