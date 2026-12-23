@@ -23,7 +23,7 @@ Get the app from the [latest release](https://github.com/lpts1011/CircuitCanvas/
 3. **Save PDF…** keeps the circuit, the answers and the steps on paper; **Copy** gives them as text.
 4. **Find value…** works backwards: "change R2 so that the current of R1 is 20 mA" gives R2 = 500 Ω, and the nearest resistor you can buy.
 
-Typed parts can be `4.7k`, `10uF`, `22mH`, `lamp 12`, `battery 6V` (`-6V` to oppose the main one), `switch open`, `ammeter` and `voltmeter`, with a name if you like (`R1 = 100`). The box also shows any series-parallel circuit you draw as text, and **Tools → Tidy Layout** redraws it neatly.
+Typed parts can be `4.7k`, `10uF`, `22mH`, `lamp 12`, `battery 6V` (`-6V` to oppose the main one), `switch open`, `switch opens 50ms`, `ammeter` and `voltmeter`, with a name if you like (`R1 = 100`). The box also shows any series-parallel circuit you draw as text, and **Tools → Tidy Layout** redraws it neatly.
 
 ## Your first circuit in one minute
 
@@ -32,7 +32,7 @@ Typed parts can be `4.7k`, `10uF`, `22mH`, `lamp 12`, `battery 6V` (`-6V` to opp
 3. **Double-click the resistor** and type `10k`. The capacitor charges more slowly, and the time span grows automatically so you still see the whole curve.
 4. Press **Play** at the top to watch it happen, or drag the time slider next to it. Open the **Kirchhoff's laws** tab to see the laws with the solved numbers filled in.
 
-Stuck? **Help → Quick Start Guide** (F1) explains the rest, and **Examples** has nine ready-made circuits. Saved circuits (`.circuitcanvas` files) open with a double-click on macOS.
+Stuck? **Help → Quick Start Guide** (F1) explains the rest, and **Examples** has ten ready-made circuits. Saved circuits (`.circuitcanvas` files) open with a double-click on macOS.
 
 ## Why this project exists
 
@@ -46,7 +46,7 @@ The application does not call an external circuit simulator. Its Python solver a
 
 ## Highlights
 
-- **Worked solutions**: series and parallel reduction, dead ends, batteries in series, the node-voltage method for bridges and several sources, time constants and formulas for one capacitor or inductor, damping and peak for a series RLC. Every solution is checked against the matrix solver before it is shown; if the two disagree, no steps are shown
+- **Worked solutions**: series and parallel reduction, dead ends, batteries in series, the node-voltage method for bridges and several sources, time constants and formulas for one capacitor or inductor (or several in series or parallel), damping and peak for a series RLC. Every solution is checked against the matrix solver before it is shown; if the two disagree, no steps are shown
 - **Circuits as text**, both ways: type one to draw it, or draw one and copy its text
 - **Find a value** for a wanted current, voltage, power or time constant, including when two values work or none does
 - Solutions as PDF or text
@@ -60,6 +60,7 @@ The application does not call an external circuit simulator. Its Python solver a
 - Repeated addition of any practical number of parts: resistors, lamps that glow with their power, capacitors, inductors, extra batteries, switches, and ideal ammeters and voltmeters
 - Meters that behave like the ideal ones in a textbook, with plain-language messages when one is connected the wrong way (an ammeter across a battery or across a part, a voltmeter in series)
 - Extra batteries that add to the main one, or work against it after **Reverse + and −**; every battery reads positive current and power while it gives energy
+- **Switches that flip part-way through** (`12 V: switch opens 50ms + 1k + (10uF || 4.7k)`): charge a capacitor, then watch it discharge, with the working for each part
 - Switches that open and close with a double-click; an open switch shows zero current and the whole voltage across its gap
 - A + and − by every part and an arrow on one lead, so the sign of each reading is never a guess
 - Engineering-style value entry (`4.7k`, `10u`, `4k7`, `2.2 MΩ`) and logarithmic sliders
@@ -94,7 +95,7 @@ The application does not call an external circuit simulator. Its Python solver a
 11. Press **Play** or drag the time slider at the top (or the dashed line on a graph) to see the circuit at any moment. The graphs show the selected component, or the battery when nothing is selected; **Table** lists every sample. Circuits that do not change with time open on **Steps** instead.
 12. Use **File → Export Data (CSV)** or **Export Picture (PNG)** to keep the result. With nothing selected, the CSV holds every component in one table.
 
-Nine ready-to-run circuits ship inside the package in [`src/circuitcanvas/examples/`](src/circuitcanvas/examples), including [`parallel-series-17v.json`](src/circuitcanvas/examples/parallel-series-17v.json), where a 200 Ω resistor is parallel with a 100 Ω + 100 Ω series branch.
+Ten ready-to-run circuits ship inside the package in [`src/circuitcanvas/examples/`](src/circuitcanvas/examples), including [`parallel-series-17v.json`](src/circuitcanvas/examples/parallel-series-17v.json), where a 200 Ω resistor is parallel with a 100 Ω + 100 Ω series branch.
 
 ## Mathematical model
 
@@ -104,7 +105,7 @@ The solver forms the Modified Nodal Analysis equation
 Gx(t)+C\dot{x}(t)=b(t),
 \]
 
-where the state contains non-ground node voltages and auxiliary currents for the batteries, inductors, ammeters and closed switches. The battery is a step input at \(t=0\), capacitor voltage begins at zero, and inductor current begins at zero.
+where the state contains non-ground node voltages and auxiliary currents for the batteries, inductors, ammeters and closed switches. The battery is a step input at \(t=0\), capacitor voltage begins at zero, and inductor current begins at zero. When a switch flips, both carry on from where they are and the rest of the circuit is solved afresh.
 
 The default integrator is the implicit trapezoidal rule:
 
@@ -181,7 +182,7 @@ Running the workflow by hand from the Actions tab builds the apps as downloadabl
 
 ## Current scope
 
-CircuitCanvas models ideal DC batteries (switched on together at \(t = 0\)) and arbitrary ideal-wire networks of linear resistors, lamps, capacitors and inductors, with ideal ammeters, voltmeters and switches. Batteries have no internal resistance, a lamp's resistance does not change as it heats, and a switch is set before the circuit is solved (it does not flip part-way through). It intentionally does not claim support for diodes, transistors, dependent sources, wire resistance, or frequency-domain analysis.
+CircuitCanvas models ideal DC batteries (switched on together at \(t = 0\)) and arbitrary ideal-wire networks of linear resistors, lamps, capacitors and inductors, with ideal ammeters, voltmeters and switches. Batteries have no internal resistance, a lamp's resistance does not change as it heats, and a switch flips at most once during a run. It intentionally does not claim support for diodes, transistors, dependent sources, wire resistance, or frequency-domain analysis.
 
 Current inside a zero-resistance wire loop is not physically unique. CircuitCanvas therefore displays the deterministic minimum-norm wire-flow solution that satisfies every terminal injection and KCL constraint; component currents and all electrical results still come directly from MNA.
 

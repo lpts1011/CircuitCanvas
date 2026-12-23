@@ -2,7 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- **A switch can flip part-way through the run.** Type `switch opens 50ms` or
+  `switch closes 2 s`, or give a switch a time in the Details panel. Capacitors keep their
+  voltage and inductors their current as it flips, so a capacitor can charge and then
+  discharge. The graphs mark the moment, the switch on the canvas moves, Kirchhoff's laws
+  follow it, and **Steps** solves each part with its own time constant and formula. Files
+  with such a switch need this version; other files still open in older ones.
+- A new example, *Charging, then discharging, a capacitor*.
+- **Steps** combines capacitors, and inductors, in series and in parallel, and shares the
+  answer out again. **Find a Value** works for them too.
+- More ways to type a circuit: `4R7`, `100R`, `1,000`, `12 volts: 100` and
+  `12V 100 + 200`. A value such as `0.1u` asks for its unit.
+
 ### Fixed
+
+- **Steps** says that a part is shorted instead of calling it a dead end.
+- A message above the circuit no longer covers the part it is about.
 
 - A capacitor connected straight across a battery (such as `12 V: 100 || 10uF`) made the
   battery's current swing between large positive and negative values at every sample. It

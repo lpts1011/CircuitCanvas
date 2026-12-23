@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Literal
 
 import numpy as np
 from scipy.linalg import LinAlgError, eigvals  # type: ignore[import-untyped]
@@ -42,12 +43,34 @@ def natural_frequencies(system: MNASystem) -> np.ndarray:
     return frequencies[np.argsort(np.abs(frequencies), kind="stable")][: system.modes]
 
 
-def settles(system: MNASystem) -> bool:
-    """Whether everything dies away (an ideal LC loop rings for ever)."""
+def _decay_rates(frequencies: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """How fast each mode dies away, and which ones stand still (neither die nor ring)."""
+    noise = _NOISE * max(1.0, float(np.max(np.abs(frequencies))))
+    return -frequencies.real, np.abs(frequencies) <= noise
+
+
+def how_it_ends(system: MNASystem) -> Literal["settles", "holds", "rings"]:
+    """Whether the circuit settles whatever it started from, holds on to some of that
+    for good (capacitors in series, or cut off), or rings for ever (an ideal LC loop)."""
     frequencies = natural_frequencies(system)
     if frequencies.size == 0:
-        return True
-    return bool(np.all(-frequencies.real > _NOISE * float(np.max(np.abs(frequencies)))))
+        return "settles"
+    rates, still = _decay_rates(frequencies)
+    noise = _NOISE * max(1.0, float(np.max(np.abs(frequencies))))
+    if np.any((rates <= noise) & ~still):
+        return "rings"
+    return "holds" if np.any(still) else "settles"
+
+
+def slowest_decay(system: MNASystem) -> float | None:
+    """The longest time constant; 1 s when nothing decays, None when something rings."""
+    if how_it_ends(system) == "rings":
+        return None
+    frequencies = natural_frequencies(system)
+    if frequencies.size == 0:
+        return 1.0
+    rates, still = _decay_rates(frequencies)
+    return 1.0 if np.all(still) else 1.0 / float(np.min(rates[~still]))
 
 
 def nice_ceil(value: float) -> float:

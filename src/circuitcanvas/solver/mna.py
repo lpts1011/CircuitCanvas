@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -80,6 +81,22 @@ def has_branch_current(component: Component) -> bool:
     return isinstance(component, Inductor) or (stamps(component) and is_source_like(component))
 
 
+def stored_vector(
+    snapshot: CircuitSnapshot, system: MNASystem, stored: Mapping[str, float]
+) -> FloatArray:
+    """``C x`` for given capacitor voltages and inductor currents: their charge and flux."""
+    vector = np.zeros(system.g.shape[0], dtype=float)
+    for component in snapshot.components:
+        amount = stored.get(component.id, 0.0)
+        if isinstance(component, Capacitor):
+            for node, sign in ((component.node_a, 1.0), (component.node_b, -1.0)):
+                if node in system.node_indices:
+                    vector[system.node_indices[node]] += sign * component.capacitance * amount
+        elif isinstance(component, Inductor) and component.id in system.component_aux_indices:
+            vector[system.component_aux_indices[component.id]] -= component.inductance * amount
+    return vector
+
+
 def _joins(parts: list[tuple[str, str]]) -> int:
     """How many of the parts join two nodes that the ones before them had not joined."""
     networks = Networks()
@@ -104,7 +121,12 @@ def _count_modes(snapshot: CircuitSnapshot, parts: list[Component]) -> int:
     return free_capacitors + len(inductors) - forced_inductors
 
 
-def assemble(snapshot: CircuitSnapshot) -> MNASystem:
+def assemble(snapshot: CircuitSnapshot, *, isolated: bool = False) -> MNASystem:
+    """The equations of a circuit whose switches stay put.
+
+    ``isolated`` also takes in parts cut off from the main battery. Once a switch has
+    flipped, a charged capacitor there can still drive a current of its own.
+    """
     ground = snapshot.source.node_b
     # Only nodes that parts conduct to the battery carry an equation. A spare ring
     # of wire joined to nothing, or a branch reached only through a voltmeter or an
@@ -117,16 +139,23 @@ def assemble(snapshot: CircuitSnapshot) -> MNASystem:
     for component in snapshot.components:
         if stamps(component):
             used.update((component.node_a, component.node_b))
+    #: The point each network measures its voltages from.
+    references = {powered: ground}
+    if isolated:
+        for node in sorted(used):
+            references.setdefault(networks.find(node), node)
     node_names = sorted(
         node
         for node in snapshot.nodes
-        if node != ground and node in used and networks.find(node) == powered
+        if node in used
+        and networks.find(node) in references
+        and node != references[networks.find(node)]
     )
     node_indices = {node: index for index, node in enumerate(node_names)}
     parts = [
         component
         for component in snapshot.components
-        if stamps(component) and networks.find(component.node_a) == powered
+        if stamps(component) and networks.find(component.node_a) in references
     ]
     branch_parts = [component for component in parts if has_branch_current(component)]
     source_index = len(node_names)

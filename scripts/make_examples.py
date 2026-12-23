@@ -19,9 +19,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QApplication
 
-from circuitcanvas.domain.circuit import Circuit
+from circuitcanvas.domain.circuit import Circuit, SimulationSettings
 from circuitcanvas.domain.serialization import save_circuit
 from circuitcanvas.domain.wiring import JunctionRef, TerminalRef
+from circuitcanvas.study.notation import build_circuit, parse_circuit
 from circuitcanvas.ui.circuit_scene import CircuitScene
 
 TARGET = Path("src/circuitcanvas/examples")
@@ -106,6 +107,12 @@ def build_two_batteries() -> CircuitScene:
     return scene
 
 
+def build_charge_discharge() -> CircuitScene:
+    """A capacitor charges until its switch opens, then discharges through R2."""
+    typed = parse_circuit("12 V: switch opens 50ms + 1k + (10uF || 4.7k)")
+    return CircuitScene(build_circuit(typed, 12.0, SimulationSettings(auto_duration=True)))
+
+
 def main() -> int:
     app = QApplication([])
     examples = {
@@ -120,6 +127,7 @@ def main() -> int:
         "meters.json": build_meters(),
         "switch.json": build_switch(),
         "two-batteries.json": build_two_batteries(),
+        "charge-discharge.json": build_charge_discharge(),
     }
     for filename, scene in examples.items():
         save_circuit(TARGET / filename, scene.circuit)
