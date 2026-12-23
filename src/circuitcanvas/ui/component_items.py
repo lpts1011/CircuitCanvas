@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from circuitcanvas.domain.components import Battery, Component, Lamp, Switch
+from circuitcanvas.domain.components import Battery, Component, Lamp, Switch, flip_time
 from circuitcanvas.domain.wiring import TerminalRef
 from circuitcanvas.formatting import format_component_value, format_si
 
@@ -190,6 +190,8 @@ class ComponentItem(QGraphicsObject):
         self.measurement_text = "V —  ·  I —"
         #: How brightly a lamp shines, 0 to 1.
         self.glow = 0.0
+        #: A switch as it is at the moment shown; one that flips starts as it is set.
+        self.closed_now = isinstance(component, Switch) and component.closed
         # Equation highlight is separate from selection so it never changes
         # what Delete or Rotate act on.
         self.highlighted = False
@@ -256,6 +258,12 @@ class ComponentItem(QGraphicsObject):
             self.problem = problem
             self.update()
 
+    def set_moment(self, moment: float) -> None:
+        """Draw a switch that flips part-way through as it is at this moment."""
+        if isinstance(self.component, Switch):
+            self.closed_now = self.component.closed_at(moment)
+            self.update()
+
     def set_measurement(self, voltage: float, current: float) -> None:
         self.voltage_text = format_si(voltage, "V")
         self.current_text = format_si(current, "A")
@@ -312,7 +320,7 @@ class ComponentItem(QGraphicsObject):
         draw_component_symbol(
             painter,
             self.component.kind.value,
-            closed=isinstance(self.component, Switch) and self.component.closed,
+            closed=self.closed_now,
             glow=self.glow,
             glow_color=LAMP_GLOW,
             rotation=self.rotation(),
@@ -359,8 +367,17 @@ class ComponentItem(QGraphicsObject):
 
     def _paint_horizontal_labels(self, painter: QPainter) -> None:
         painter.setPen(QColor(TEXT))
-        painter.setFont(_font(10, bold=True))
-        painter.drawText(QRectF(-80, -45, 160, 20), Qt.AlignmentFlag.AlignCenter, self._title())
+        title = self._title()
+        size = next(
+            (
+                size
+                for size in (10, 9, 8)
+                if QFontMetricsF(_font(size, bold=True)).horizontalAdvance(title) <= 160
+            ),
+            7,
+        )
+        painter.setFont(_font(size, bold=True))
+        painter.drawText(QRectF(-80, -45, 160, 20), Qt.AlignmentFlag.AlignCenter, title)
         chips = self._chips()
         # A meter has one reading: it gets a bigger chip.
         chip_font = _font(9 if len(chips) > 1 else 11, bold=len(chips) == 1)
@@ -389,16 +406,22 @@ class ComponentItem(QGraphicsObject):
         painter.drawText(QRectF(-66, -30, 50, 18), right, self.component.id)
         painter.setPen(QColor(TEXT_MUTED))
         painter.setFont(_font(9))
-        value = format_component_value(self.component.kind.value, self.component.value)
+        # "opens at 50 ms" is too long for one line here: the time goes below.
+        value, _, moment = self._setting().partition(" at ")
         painter.drawText(QRectF(-66, -10, 50, 18), right, value)
+        painter.drawText(QRectF(-66, 6, 50, 18), right, moment)
         chips = self._chips()
         chip_font = _font(8 if len(chips) > 1 else 10, bold=len(chips) == 1)
         spots = (-12.0, 12.0) if len(chips) > 1 else (0.0,)
         for (text, fill, color), y in zip(chips, spots, strict=True):
             _draw_chip(painter, QPointF(40, y), text, fill, color, chip_font)
 
+    def _setting(self) -> str:
+        part = self.component
+        return format_component_value(part.kind.value, part.value, flip_time(part))
+
     def _title(self) -> str:
-        value = format_component_value(self.component.kind.value, self.component.value)
+        value = self._setting()
         return f"{self.component.id} · {value}" if value else self.component.id
 
     def mouseReleaseEvent(self, event: QGraphicsSceneMouseEvent) -> None:

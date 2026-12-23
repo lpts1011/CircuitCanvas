@@ -71,5 +71,5 @@ def test_backward_euler_is_available_and_finite() -> None:
 
     result = simulate(circuit.snapshot())
 
-    assert np.isfinite(result.state).all()
+    assert np.isfinite(result.source_current).all()
     assert result.metrics["peak_current_a"] > 0

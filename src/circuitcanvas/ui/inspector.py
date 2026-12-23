@@ -24,8 +24,10 @@ from circuitcanvas.domain.components import (
     Component,
     ComponentKind,
     Switch,
+    flip_time,
 )
 from circuitcanvas.formatting import BASE_UNITS, format_component_value, format_si, parse_quantity
+from circuitcanvas.study.notation import FLIP_LIMITS
 
 from .theme import DANGER
 
@@ -50,7 +52,8 @@ _NO_VALUE_NOTES = {
     "voltmeter": "An ideal voltmeter lets no current through. It shows the voltage "
     "across it, so connect it across a part, in parallel with it.",
     "switch": "Closed, the switch is a wire; open, it is a gap and no current flows "
-    "through it. The circuit is solved again from t = 0 each time you flip it.",
+    "through it. Give it a time to flip it part-way through the run: capacitors keep "
+    "their voltage and inductors their current as it does.",
 }
 #: Typed values may go beyond the slider, but not so far that the ideal circuit
 #: produces meaningless currents or an ill-conditioned solve.
@@ -97,6 +100,8 @@ class ComponentInspector(QWidget):
     rotate_requested = Signal(str)
     reverse_requested = Signal(str)
     parallel_requested = Signal(str)
+    #: When a switch flips during the run, in seconds, or None for never.
+    flip_time_changed = Signal(str, object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -129,6 +134,24 @@ class ComponentInspector(QWidget):
         self.switch_button.setToolTip("Flip the switch (or double-click it on the canvas)")
         self.switch_button.clicked.connect(self._toggle_switch)
         outer_layout.addWidget(self.switch_button)
+        self.flip_box = QWidget()
+        flip_layout = QFormLayout(self.flip_box)
+        flip_layout.setContentsMargins(0, 0, 0, 0)
+        self.flip_edit = QLineEdit()
+        self.flip_edit.setPlaceholderText("never")
+        self.flip_edit.setToolTip(
+            "When the switch flips, counted from the moment the battery is connected:\n"
+            "50 ms, 2 s, 200u. Leave it empty for a switch that stays as it is."
+        )
+        self.flip_label = QLabel()
+        flip_layout.addRow(self.flip_label, self.flip_edit)
+        self.flip_error = QLabel("")
+        self.flip_error.setWordWrap(True)
+        self.flip_error.setStyleSheet(f"color:{DANGER};font-size:12px")
+        self.flip_error.hide()
+        flip_layout.addRow(self.flip_error)
+        outer_layout.addWidget(self.flip_box)
+        self.flip_edit.editingFinished.connect(self._commit_flip_time)
         self.reverse_button = QPushButton("Reverse + and −")
         self.reverse_button.setToolTip(
             "Turn the battery round, so it works against the other battery (or with it again)"
@@ -208,10 +231,15 @@ class ComponentInspector(QWidget):
         self.value_box.setVisible(has_value)
         self.switch_button.setVisible(isinstance(component, Switch))
         self.reverse_button.setVisible(isinstance(component, Battery))
+        self.flip_box.setVisible(isinstance(component, Switch))
         if isinstance(component, Switch):
             self.switch_button.setText(
-                "Open the switch" if component.closed else "Close the switch"
+                ("Open the switch" if component.closed else "Close the switch")
+                if component.flips_at is None
+                else ("Start open, then close" if component.closed else "Start closed, then open")
             )
+            self.flip_label.setText("Opens at" if component.closed else "Closes at")
+            self._show_flip_time()
         note = _NO_VALUE_NOTES.get(component.kind.value, "")
         self.note_label.setText(note)
         self.note_label.setVisible(bool(note))
@@ -256,6 +284,40 @@ class ComponentInspector(QWidget):
     def _toggle_switch(self) -> None:
         if isinstance(self.component, Switch):
             self.value_changed.emit(self.component.id, 0.0 if self.component.closed else 1.0)
+
+    def _show_flip_time(self) -> None:
+        moment = None if self.component is None else flip_time(self.component)
+        self.flip_edit.setText("" if moment is None else format_si(moment, "s", digits=6))
+        self._say_flip_error("")
+
+    def _say_flip_error(self, text: str) -> None:
+        self.flip_error.setText(text)
+        self.flip_error.setVisible(bool(text))
+
+    def _commit_flip_time(self) -> None:
+        if not isinstance(self.component, Switch):
+            return
+        text = self.flip_edit.text().strip()
+        current = self.component.flips_at
+        if text == ("" if current is None else format_si(current, "s", digits=6)):
+            self._say_flip_error("")
+            return  # Leaving the field without editing must not add an undo step.
+        moment = None
+        if text and text.lower() != "never":
+            low, high = FLIP_LIMITS
+            try:
+                moment = parse_quantity(text, "s").value
+            except ValueError:
+                self._say_flip_error(f"Couldn't read “{text}”. Try 50 ms, 2 s or 200u.")
+                return
+            if not low <= moment <= high:
+                self._say_flip_error(
+                    f"Pick a time between {format_si(low, 's')} and {format_si(high, 's')}."
+                )
+                return
+        self._say_flip_error("")
+        if moment != current:
+            self.flip_time_changed.emit(self.component.id, moment)
 
     @staticmethod
     def _preferred_unit(kind: str, value: float) -> str:

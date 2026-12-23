@@ -82,7 +82,7 @@ def test_clicking_a_step_outlines_its_parts(qtbot, window) -> None:
 
 
 def test_a_circuit_without_a_hand_method_says_so(qtbot, window) -> None:
-    _type(qtbot, window, "100 + 1uF + 2uF")
+    _type(qtbot, window, "1mH + 1uF")  # It rings for ever.
     window.analysis.steps_button.click()
 
     assert "no short method" in window.analysis.steps.steps.toPlainText()
