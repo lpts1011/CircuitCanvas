@@ -31,10 +31,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from circuitcanvas.formatting import format_si, parse_quantity
 from circuitcanvas.solver.results import BranchResult
 from circuitcanvas.study.worked import WorkedSolution
 
-from .formatting import format_si, parse_quantity
 from .steps_view import StepsView
 from .theme import (
     BORDER,

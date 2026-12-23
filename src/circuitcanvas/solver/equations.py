@@ -21,7 +21,7 @@ from circuitcanvas.domain.components import (
     Voltmeter,
     conducts,
 )
-from circuitcanvas.ui.formatting import format_si
+from circuitcanvas.formatting import format_si
 
 from .mna import assemble
 from .results import SimulationResult

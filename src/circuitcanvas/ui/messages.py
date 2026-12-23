@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from circuitcanvas.solver.validation import Diagnostic
+from circuitcanvas.domain.circuit import CircuitSnapshot
+from circuitcanvas.domain.components import Switch
+from circuitcanvas.solver.validation import Diagnostic, blocking_parts, bypassing_ammeters
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,3 +157,23 @@ def describe_bypassing_ammeters(ammeters: tuple[str, ...], shorted: tuple[str, .
         f"instead and {_names(shorted)} {'gets' if len(shorted) == 1 else 'get'} none. "
         "Connect an ammeter in series, in the path of the current."
     )
+
+
+def describe_zero_readings(snapshot: CircuitSnapshot) -> str:
+    """Why parts of a solved circuit read zero, or "" when nothing needs explaining."""
+    notes = []
+    ammeters, shorted = bypassing_ammeters(snapshot)
+    if ammeters:
+        notes.append(describe_bypassing_ammeters(ammeters, shorted))
+    bypassed = tuple(part.id for part in snapshot.components if part.node_a == part.node_b)
+    if bypassed:
+        notes.append(describe_bypassed(bypassed))
+    open_switches = tuple(
+        part.id for part in snapshot.components if isinstance(part, Switch) and not part.closed
+    )
+    blockers = blocking_parts(snapshot)
+    if blockers:
+        notes.append(describe_blocked(blockers, open_switches))
+    elif open_switches:
+        notes.append(describe_open_switches(open_switches))
+    return " ".join(notes)

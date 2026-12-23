@@ -16,7 +16,7 @@ from circuitcanvas.solver.validation import validate
 def test_repeated_series_and_parallel_additions_preserve_connectivity() -> None:
     circuit = Circuit.new(9.0)
     r1 = insert_series(circuit, circuit.open_edge, ComponentKind.RESISTOR, 100.0)
-    c1 = insert_series(circuit, circuit.edge_after(r1), ComponentKind.CAPACITOR, 1e-6)
+    c1 = insert_series(circuit, r1, ComponentKind.CAPACITOR, 1e-6)
     r2 = add_parallel(circuit, c1, ComponentKind.RESISTOR, 220.0)
 
     assert set(circuit.components) == {r1, c1, r2}

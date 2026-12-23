@@ -1,7 +1,7 @@
 import pytest
 from PySide6.QtCore import QPointF
 
-from circuitcanvas.ui.formatting import format_si
+from circuitcanvas.formatting import format_si
 
 
 def _window(qtbot):
