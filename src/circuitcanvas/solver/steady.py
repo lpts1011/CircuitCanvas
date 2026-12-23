@@ -14,8 +14,8 @@ import numpy as np
 from circuitcanvas.domain.circuit import CircuitSnapshot
 from circuitcanvas.domain.components import Battery, Lamp, Resistor
 
-from .mna import MNASystem, assemble
-from .timescale import natural_frequencies
+from .mna import assemble
+from .timescale import settles
 from .transient import unpowered_voltages
 
 
@@ -38,14 +38,6 @@ class SteadyState:
     source: Reading
 
 
-def _settles(system: MNASystem) -> bool:
-    """Whether everything dies away (an ideal LC loop rings for ever)."""
-    frequencies = natural_frequencies(system)
-    if frequencies.size == 0:
-        return True
-    return bool(np.all(frequencies.real < -1e-9 * float(np.max(np.abs(frequencies)))))
-
-
 def steady_state(snapshot: CircuitSnapshot, *, check_settles: bool = True) -> SteadyState | None:
     """The final values of a valid circuit, or None when it has no single final state.
 
@@ -59,7 +51,7 @@ def steady_state(snapshot: CircuitSnapshot, *, check_settles: bool = True) -> St
         snapshot, components=tuple(p for p in snapshot.components if p.id not in bypassed)
     )
     system = assemble(snapshot)
-    if check_settles and not _settles(system):
+    if check_settles and not settles(system):
         return None
     # x' = 0 leaves G x = b. Side-by-side switches make G singular in their shares of
     # current only; capacitors in series make it singular in a node voltage, which
