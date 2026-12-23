@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Hashable, Iterable
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -731,10 +731,16 @@ class CircuitCommandStack:
         return result
 
     def move_component(self, component_id: str, position: Point) -> None:
+        self.move_components({component_id: position})
+
+    def move_components(self, positions: Mapping[str, Point]) -> None:
+        """Move one or more components as a single undoable edit."""
+
         def operation() -> None:
-            if component_id not in self.circuit.components:
-                raise KeyError(component_id)
-            self.circuit.positions[component_id] = position
+            for component_id in positions:
+                if component_id not in self.circuit.components:
+                    raise KeyError(component_id)
+            self.circuit.positions.update(positions)
             self.circuit.touch()
 
         self._execute(operation)

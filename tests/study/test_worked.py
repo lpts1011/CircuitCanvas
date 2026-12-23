@@ -187,3 +187,31 @@ def test_every_step_is_right_on_random_circuits() -> None:
                 assert final.parts[part.id].current == pytest.approx(branch.current[-1], abs=1e-6)
     assert solved > 100
     assert missing <= solved // 50
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "12 V: 100 + (10uF || (200 + voltmeter))",
+        "12 V: 100 + (10uF || (200 + switch open + 50))",
+        "12 V: 100 + (10uF || (voltmeter + 200 + voltmeter))",
+    ],
+)
+def test_dead_ends_do_not_hide_the_resistance_a_capacitor_sees(text: str) -> None:
+    solution = solve_by_hand(_typed(text))
+
+    assert solution is not None
+    assert solution.time_constant == pytest.approx(1e-3)
+    assert "R_eq = 100 Ω" in _text(solution)
+    assert "does not reduce" not in _text(solution)
+
+
+def test_node_equations_never_subtract_a_minus_sign() -> None:
+    solution = solve_by_hand(
+        _typed("1 V: 29 + (battery -7V || 15k) + 44 + battery 0.2V + 504 || 100")
+    )
+    steps = solve_by_hand(_typed("100 V: 12.5k + ((2k + battery 14V) || (1k + battery -6V))"))
+
+    for found in (solution, steps):
+        assert found is not None
+        assert "− −" not in _text(found)

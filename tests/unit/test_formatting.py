@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from circuitcanvas.formatting import format_component_value, format_si
+from circuitcanvas.formatting import format_component_value, format_si, parse_quantity
 
 
 @pytest.mark.parametrize(
@@ -36,3 +36,9 @@ def test_component_values_use_their_base_unit() -> None:
     assert format_component_value("resistor", 4700.0) == "4.7 kΩ"
     assert format_component_value("capacitor", 1e-3) == "1 mF"
     assert format_component_value("inductor", 1.5) == "1.5 H"
+
+
+@pytest.mark.parametrize("text", ["1e999999k", "1e99999999999999999999", "-1e999999k"])
+def test_absurd_exponents_are_a_plain_input_error(text: str) -> None:
+    with pytest.raises(ValueError):
+        parse_quantity(text, "Ω")
