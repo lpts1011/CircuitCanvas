@@ -2,11 +2,28 @@
 
 ## 0.7.0
 
-- Speed up fixed-step simulation with Rust and sparse LU on large circuits.
-- Keep timed switch transitions and instantaneous readings from 0.6.0.
-- Add optional adaptive sampling for single-stage dynamic circuits.
-- Update component values in place and cancel superseded calculations.
-- Generate worked steps on demand for dynamic circuits and offer optional OpenGL plots.
+Circuits with capacitors and inductors now calculate much faster, and editing them is
+smoother. The answers are the same as in 0.6.0. Your saved circuits still open, and files saved
+in 0.7 also open in 0.6, without the new adaptive setting.
+
+### Added
+
+- **Adaptive time steps**, under **Tools**. The app takes smaller steps where a voltage or
+  current changes quickly, and larger ones where little happens. The setting is saved with
+  the circuit. It is off by default, and circuits with a timed switch always use even steps.
+- **OpenGL waveform rendering**, under **View**, draws the graphs with your graphics card. It
+  is off by default. If your computer does not support it, the app goes back to normal drawing.
+
+### Changed
+
+- **Faster calculation.** Circuits that change over time are now solved by a small built-in
+  library written in Rust. In our test, a resistor and capacitor with 2,001 points calculated
+  more than 20 times faster. Circuits with a timed switch, or with a loop made only of wires,
+  do not use the new library.
+- **Smoother editing.** Changing a value updates just that part instead of redrawing the whole
+  circuit, and a calculation that is no longer needed is stopped early.
+- For circuits that change over time, **Steps** is worked out when you open it, so it no
+  longer slows down every edit.
 
 ## 0.6.0
 
