@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from time import monotonic
 
+import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
 
 
@@ -25,6 +26,7 @@ class PlaybackController(QObject):
         self.timer = QTimer(self)
         self.timer.setInterval(16)
         self.timer.timeout.connect(self._tick)
+        self._times: np.ndarray | None = None
         self.samples = 0
         self.duration = 0.0
         self.speed = 1.0
@@ -32,7 +34,10 @@ class PlaybackController(QObject):
         self._elapsed = 0.0
         self._last_tick = 0.0
 
-    def set_timeline(self, *, samples: int, duration: float) -> None:
+    def set_timeline(
+        self, *, samples: int, duration: float, times: np.ndarray | None = None
+    ) -> None:
+        self._times = times
         self.samples = samples
         self.duration = duration
         self.index = max(0, samples - 1)
@@ -69,6 +74,18 @@ class PlaybackController(QObject):
         if self.samples < 2:
             return
         self._elapsed += frame_seconds * self.speed
+        if self._times is not None:
+            scale = self.duration / self.PLAY_SECONDS
+            start = float(self._times[self.index])
+            target = start + self._elapsed * scale
+            index = min(self.samples - 1, int(self._times.searchsorted(target, side="right")) - 1)
+            if index > self.index:
+                self._elapsed = max(0.0, (target - self._times[index]) / scale)
+                self.index = index
+                self.time_index_changed.emit(index)
+                if index == self.samples - 1:
+                    self.set_playing(False)
+            return
         seconds_per_sample = self.PLAY_SECONDS / (self.samples - 1)
         steps = int(self._elapsed / seconds_per_sample)
         if steps <= 0:

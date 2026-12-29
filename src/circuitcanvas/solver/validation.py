@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 from circuitcanvas.domain.circuit import CircuitSnapshot
 from circuitcanvas.domain.components import (
@@ -187,17 +188,30 @@ class Networks:
 
 
 def conducting_networks(snapshot: CircuitSnapshot) -> Networks:
+    connections = tuple((c.node_a, c.node_b, conducts(c)) for c in snapshot.components)
     networks = Networks()
-    networks.union(snapshot.source.node_a, snapshot.source.node_b)
-    for node in snapshot.nodes:
-        networks.find(node)
-    for component in snapshot.components:
-        if conducts(component):
-            networks.union(component.node_a, component.node_b)
-        else:
-            networks.find(component.node_a)
-            networks.find(component.node_b)
+    # Union-find is mutable. Never let one solve modify the cached forest.
+    networks._parent = _forest(
+        snapshot.nodes, snapshot.source.node_a, snapshot.source.node_b, connections
+    ).copy()
     return networks
+
+
+@lru_cache(maxsize=16)
+def _forest(
+    nodes: tuple[str, ...], a: str, b: str, connections: tuple[tuple[str, str, bool], ...]
+) -> dict[str, str]:
+    networks = Networks()
+    networks.union(a, b)
+    for node in nodes:
+        networks.find(node)
+    for start, end, closed in connections:
+        if closed:
+            networks.union(start, end)
+        else:
+            networks.find(start)
+            networks.find(end)
+    return networks._parent
 
 
 def _attached_networks(snapshot: CircuitSnapshot, networks: Networks) -> set[str]:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import cast
 
 import numpy as np
@@ -14,7 +14,7 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
-from PySide6.QtGui import QPainter, QPaintEvent
+from PySide6.QtGui import QGuiApplication, QOpenGLContext, QPainter, QPaintEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -310,6 +310,7 @@ class AnalysisPanel(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.body.addWidget(self.table)
+        self._pending_solution: Callable[[], WorkedSolution | None] | None = None
         self.steps = StepsView()
         self.body.addWidget(self.steps)
         layout.addWidget(self.body, 1)
@@ -322,8 +323,46 @@ class AnalysisPanel(QWidget):
 
     # ----- Content ------------------------------------------------------------------
 
+    def set_gpu(self, enabled: bool) -> bool:
+        if enabled:
+            if QGuiApplication.platformName() in {"offscreen", "minimal"}:
+                return False
+            context = QOpenGLContext()
+            if not context.create() or not context.isValid():
+                return False
+        try:
+            self.plots.useOpenGL(enabled)
+        except (ImportError, RuntimeError, AttributeError):
+            self.plots.useOpenGL(False)
+            return False
+        return True
+
+    def defer_solution(
+        self, factory: Callable[[], WorkedSolution | None], *, dynamic: bool
+    ) -> None:
+        # Static circuits also use the equivalent resistance in the side panel.
+        if not dynamic or self._preferred[dynamic] == self._STEPS:
+            self.set_solution(factory(), dynamic=dynamic)
+            return
+        self._pending_solution = factory
+        self.steps.set_solution(None)
+        self._dynamic = dynamic
+        button = (
+            self.table_button if self._preferred[dynamic] == self._TABLE else self.graphs_button
+        )
+        button.setChecked(True)
+        self._show_current_view()
+
+    def ensure_solution(self) -> WorkedSolution | None:
+        if self._pending_solution is not None:
+            factory = self._pending_solution
+            self._pending_solution = None
+            self.set_solution(factory(), dynamic=self._dynamic)
+        return self.steps.solution
+
     def set_solution(self, solution: WorkedSolution | None, *, dynamic: bool) -> None:
         """Show the worked steps, and open the view that says most about this circuit."""
+        self._pending_solution = None
         self.steps.set_solution(solution)
         self.copy_button.setEnabled(solution is not None)
         self.pdf_button.setEnabled(solution is not None)
@@ -339,6 +378,8 @@ class AnalysisPanel(QWidget):
 
     def _view_chosen(self) -> None:
         self._preferred[self._dynamic] = self._checked_view()
+        if self.steps_button.isChecked():
+            self.ensure_solution()
         self._show_current_view()
 
     def _checked_view(self) -> int:
@@ -372,6 +413,10 @@ class AnalysisPanel(QWidget):
         self._cursor_index = 0
         self._set_dimmed(False)
         self._branch_title = title or f"{name} over time"
+        # PyQtGraph estimates visible indices assuming a uniform time grid.
+        downsample = len(time) > 4096 and np.allclose(np.diff(time), time[1] - time[0], atol=0)
+        for curve in (self.voltage_curve, self.current_curve):
+            curve.setDownsampling(auto=bool(downsample), method="peak")
         self.voltage_curve.setData(time, branch.voltage)
         self.current_curve.setData(time, branch.current)
         self.voltage_plot.setXRange(0.0, float(time[-1]) if len(time) else 1.0, padding=0.01)

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.sparse import csc_matrix  # type: ignore[import-untyped]
 
 from circuitcanvas.domain.circuit import CircuitSnapshot
 from circuitcanvas.domain.components import (
@@ -121,7 +124,23 @@ def _count_modes(snapshot: CircuitSnapshot, parts: list[Component]) -> int:
     return free_capacitors + len(inductors) - forced_inductors
 
 
-def assemble(snapshot: CircuitSnapshot, *, isolated: bool = False) -> MNASystem:
+SPARSE_THRESHOLD = 256
+
+
+def _compressed(entries: dict[tuple[int, int], float], size: int) -> Any:
+    locations = list(entries)
+    matrix = csc_matrix(
+        (list(entries.values()), ([r for r, _ in locations], [c for _, c in locations])),
+        shape=(size, size),
+        dtype=float,
+    )
+    matrix.eliminate_zeros()
+    return matrix
+
+
+def assemble(
+    snapshot: CircuitSnapshot, *, isolated: bool = False, allow_sparse: bool = False
+) -> MNASystem:
     """The equations of a circuit whose switches stay put.
 
     ``isolated`` also takes in parts cut off from the main battery. Once a switch has
@@ -160,8 +179,9 @@ def assemble(snapshot: CircuitSnapshot, *, isolated: bool = False) -> MNASystem:
     branch_parts = [component for component in parts if has_branch_current(component)]
     source_index = len(node_names)
     size = len(node_names) + 1 + len(branch_parts)
-    g = np.zeros((size, size), dtype=float)
-    c = np.zeros_like(g)
+    sparse = allow_sparse and size >= SPARSE_THRESHOLD
+    g: Any = defaultdict(float) if sparse else np.zeros((size, size), dtype=float)
+    c: Any = defaultdict(float) if sparse else np.zeros_like(g)
     source_vector = np.zeros(size, dtype=float)
     component_aux_indices: dict[str, int] = {}
 
@@ -210,6 +230,8 @@ def assemble(snapshot: CircuitSnapshot, *, isolated: bool = False) -> MNASystem:
         + (f"I({snapshot.source.id})",)
         + tuple(f"I({component.id})" for component in branch_parts)
     )
+    if sparse:
+        g, c = _compressed(g, size), _compressed(c, size)
     return MNASystem(
         g,
         c,

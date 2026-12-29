@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Speed up fixed-step simulation with Rust and sparse LU on large circuits.
+- Keep timed switch transitions and instantaneous readings from 0.6.0.
+- Add optional adaptive sampling for single-stage dynamic circuits.
+- Update component values in place and cancel superseded calculations.
+- Generate worked steps on demand for dynamic circuits and offer optional OpenGL plots.
+
 ## 0.6.0
 
 Charge a capacitor, then watch it discharge: a switch can now flip part-way through a run,
