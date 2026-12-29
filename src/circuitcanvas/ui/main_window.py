@@ -81,7 +81,7 @@ class MainWindow(QMainWindow):
     def __init__(
         self,
         *,
-        debounce_ms: int = 150,
+        debounce_ms: int | None = None,
         store: SessionStore | None = None,
         autosave_ms: int | None = None,
     ) -> None:
@@ -371,7 +371,15 @@ class MainWindow(QMainWindow):
             self.solve_time_label.clear()
             return
         method = self.circuit.settings.method
-        self.method_label.setText("Trapezoidal" if method == "trapezoidal" else "Backward Euler")
+        method_name = "Trapezoidal" if method == "trapezoidal" else "Backward Euler"
+        self.method_label.setText(
+            method_name
+            + (
+                " (adaptive)"
+                if self.circuit.settings.adaptive and self._changes_with_time()
+                else ""
+            )
+        )
         self.samples_label.setText(f"{len(result.time):,} samples")
         self.solve_time_label.setText(f"Solve {self.controller.last_solve_ms:.1f} ms")
 
@@ -417,16 +425,30 @@ class MainWindow(QMainWindow):
         view_menu.addActions([self.zoom_in_action, self.zoom_out_action, self.fit_action])
         view_menu.addSeparator()
         view_menu.addAction(self.play_action)
+        self.gpu_action = QAction("OpenGL waveform rendering", self)
+        self.gpu_action.setCheckable(True)
+        self.gpu_action.triggered.connect(self._toggle_gpu)
+        view_menu.addAction(self.gpu_action)
 
         tools_menu = menu_bar.addMenu("&Tools")
         tools_menu.addActions([self.type_circuit_action, self.tidy_action])
         tools_menu.addSeparator()
         tools_menu.addAction(self.find_value_action)
+        self.adaptive_action = QAction("Adaptive time steps", self)
+        self.adaptive_action.setCheckable(True)
+        self.adaptive_action.setChecked(self.circuit.settings.adaptive)
+        self.adaptive_action.triggered.connect(self._set_adaptive)
+        tools_menu.addAction(self.adaptive_action)
 
         help_menu = menu_bar.addMenu("&Help")
         help_menu.addActions([self.quick_start_action, self.shortcuts_action])
         help_menu.addSeparator()
         help_menu.addAction(self.about_action)
+
+    def _toggle_gpu(self, enabled: bool) -> None:
+        if not self.analysis.set_gpu(enabled):
+            self.gpu_action.setChecked(False)
+            self.statusBar().showMessage("OpenGL unavailable. Using software rendering.", 5000)
 
     def _all_actions(self) -> list[QAction]:
         return [
@@ -539,6 +561,7 @@ class MainWindow(QMainWindow):
         self.inspector.reverse_requested.connect(self.scene.reverse_component)
         self.inspector.parallel_requested.connect(self._duplicate_parallel)
         self.details.back_requested.connect(self.scene.clearSelection)
+        self.inspector.slider.sliderReleased.connect(self.controller.flush)
         self.source_voltage.valueChanged.connect(self._source_changed)
         self.source_voltage.editingFinished.connect(self._end_source_edit)
         self.controller.result_ready.connect(self._apply_result)
@@ -621,7 +644,9 @@ class MainWindow(QMainWindow):
         snapshot = self._result_snapshot
         if snapshot is None:
             return
-        self.analysis.set_solution(solve_by_hand(snapshot), dynamic=self._changes_with_time())
+        self.analysis.defer_solution(
+            lambda: solve_by_hand(snapshot), dynamic=self._changes_with_time()
+        )
 
     def _changes_with_time(self) -> bool:
         """Only capacitors and inductors make anything vary after the battery is connected."""
@@ -630,7 +655,7 @@ class MainWindow(QMainWindow):
         )
 
     def copy_solution(self) -> None:
-        solution = self.analysis.steps.solution
+        solution = self.analysis.ensure_solution() if self.current_result is not None else None
         if self.current_result is None or solution is None:
             self.statusBar().showMessage("There is no worked solution to copy.", 6000)
             return
@@ -639,14 +664,17 @@ class MainWindow(QMainWindow):
         )
         self.statusBar().showMessage("Copied the steps and answers.", 4000)
 
-    def _request_solve(self, revision: int, snapshot: CircuitSnapshot) -> None:
+    def _request_solve(self, revision: int, snapshot: CircuitSnapshot, delay: int = 0) -> None:
         """Ask for a new solve, remembering exactly which snapshot it is for."""
         self.circuit_bar.show_circuit(write_circuit(snapshot), empty=not snapshot.components)
         self._update_status_bar("Solving…")
         self._requested_snapshot = snapshot
-        self.controller.request(revision, snapshot)
+        if delay:
+            self.controller.request(revision, snapshot, delay=delay)
+        else:
+            self.controller.request(revision, snapshot)
 
-    def _circuit_changed(self, revision: int) -> None:
+    def _circuit_changed(self, revision: int, *, delay: int = 0) -> None:
         self.circuit = self.scene.circuit
         self._update_title()
         snapshot = self.circuit.snapshot()
@@ -661,7 +689,7 @@ class MainWindow(QMainWindow):
             self._show_time_index(self.current_time_index)
             return
         self._show_recalculating()
-        self._request_solve(revision, snapshot)
+        self._request_solve(revision, snapshot, delay)
 
     def _show_recalculating(self) -> None:
         """Retire the numbers of the circuit as it was until the edited one is solved.
@@ -731,9 +759,24 @@ class MainWindow(QMainWindow):
             self._refresh_equations()
         self._equation_selected(self.equations.current_line())
 
+    def _refresh_part(self, component_id: str, *, dragging: bool = False) -> None:
+        item = self.scene.component_items.get(component_id)
+        if item is None:
+            self.scene.rebuild()
+            return
+        component = self.circuit.components[component_id]
+        item.component = component
+        item.update()
+        if item.isSelected():
+            if dragging:
+                self.inspector.component = component
+            else:
+                self.inspector.set_component(component)
+            self.details.show_component(component)
+
     def _update_value(self, component_id: str, value: float) -> None:
         self.scene.command_stack.update_value(component_id, value)
-        self.scene.rebuild()
+        self._refresh_part(component_id)
         self._circuit_changed(self.circuit.revision)
 
     def _adjust_value(self, component_id: str, value: float, session: int) -> None:
@@ -741,8 +784,8 @@ class MainWindow(QMainWindow):
         self.scene.command_stack.update_value(
             component_id, value, merge_key=("value", component_id, session)
         )
-        self.scene.rebuild()
-        self._circuit_changed(self.circuit.revision)
+        self._refresh_part(component_id, dragging=True)
+        self._circuit_changed(self.circuit.revision, delay=16)
 
     def _delete_component(self, component_id: str) -> None:
         self.scene.command_stack.delete(component_id)
@@ -767,11 +810,13 @@ class MainWindow(QMainWindow):
         self.scene.command_stack.set_source_voltage(
             voltage, merge_key=("source", self._source_edit_session)
         )
-        self.scene.rebuild()
-        self._circuit_changed(self.circuit.revision)
+        if self.scene.battery_item is not None:
+            self.scene.battery_item.set_voltage(voltage)
+        self._circuit_changed(self.circuit.revision, delay=80)
 
     def _end_source_edit(self) -> None:
         self._source_edit_session += 1
+        self.controller.flush()
 
     def _sync_source_control(self) -> None:
         """Show the circuit's battery voltage and time-span mode after undo, redo, or open."""
@@ -779,9 +824,15 @@ class MainWindow(QMainWindow):
         self.source_voltage.setValue(self.circuit.source.voltage)
         self.source_voltage.blockSignals(False)
         settings = self.circuit.settings
+        self.adaptive_action.setChecked(settings.adaptive)
         # In auto mode the real span arrives with the next result.
         span = self.analysis.time_span if settings.auto_duration else settings.duration
         self.analysis.show_time_span(span, auto=settings.auto_duration)
+
+    def _set_adaptive(self, enabled: bool) -> None:
+        settings = replace(self.circuit.settings, adaptive=enabled)
+        self.scene.command_stack.set_simulation_settings(settings)
+        self._circuit_changed(self.circuit.revision)
 
     def _use_auto_span(self) -> None:
         settings = self.circuit.settings
@@ -808,7 +859,11 @@ class MainWindow(QMainWindow):
         self._result_snapshot = self._requested_snapshot
         self._update_status_bar("Solved")
         index = len(result.time) - 1
-        self.playback.set_timeline(samples=len(result.time), duration=float(result.time[-1]))
+        self.playback.set_timeline(
+            samples=len(result.time),
+            duration=float(result.time[-1]),
+            times=result.time if self.circuit.settings.adaptive else None,
+        )
         self.time_bar.set_timeline(result.time)
         self.analysis.show_time_span(
             float(result.time[-1]),
@@ -1249,7 +1304,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Exported {Path(filename).name}", 4000)
 
     def export_pdf(self) -> None:
-        solution = self.analysis.steps.solution
+        solution = self.analysis.ensure_solution() if self.current_result is not None else None
         if self.current_result is None or solution is None:
             QMessageBox.information(
                 self,
