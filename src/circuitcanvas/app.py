@@ -11,6 +11,7 @@ from PySide6.QtCore import QEvent, QLockFile, QObject, QStandardPaths
 from PySide6.QtGui import QColor, QFileOpenEvent, QFont, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
 
+from . import self_test
 from .ui import theme
 from .ui.main_window import MainWindow
 from .ui.session_store import SessionStore
@@ -78,6 +79,8 @@ def configure_application(app: QApplication) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv if argv is None else argv)
+    if arguments[1:2] == ["--self-test"] and len(arguments) == 3:
+        return self_test.run(Path(arguments[2]))
     instance = QApplication.instance()
     app = instance if isinstance(instance, QApplication) else QApplication(arguments)
     configure_application(app)
