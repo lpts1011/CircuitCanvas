@@ -14,11 +14,10 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
-from PySide6.QtGui import QGuiApplication, QOpenGLContext, QPainter, QPaintEvent
+from PySide6.QtGui import QBrush, QColor, QGuiApplication, QOpenGLContext, QPainter, QPaintEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -47,6 +46,7 @@ from .theme import (
     TEXT_MUTED,
     TEXT_SECONDARY,
     VOLTAGE,
+    WINDOW,
 )
 
 _INVALID_INDEX = QModelIndex()
@@ -297,9 +297,7 @@ class AnalysisPanel(QWidget):
             self.cursors.append(cursor)
         self._flip_lines: list[tuple[pg.PlotItem, pg.InfiniteLine]] = []
         # Dimmed while the curves belong to a circuit that has since been edited.
-        self._stale_effect = QGraphicsOpacityEffect(self.plots)
-        self._stale_effect.setOpacity(1.0)
-        self.plots.setGraphicsEffect(self._stale_effect)
+        self._stale = False
         self.body.addWidget(self.plots)
 
         self.table_model = TransientTableModel()
@@ -458,10 +456,14 @@ class AnalysisPanel(QWidget):
 
     @property
     def is_stale(self) -> bool:
-        return self._stale_effect.opacity() < 1.0
+        return self._stale
 
     def _set_dimmed(self, dimmed: bool) -> None:
-        self._stale_effect.setOpacity(0.35 if dimmed else 1.0)
+        self._stale = dimmed
+        # Painted over the curves, because a widget effect leaves an OpenGL plot blank.
+        veil = QColor(WINDOW)
+        veil.setAlphaF(0.65)
+        self.plots.setForegroundBrush(QBrush(veil) if dimmed else QBrush())
         self.steps.set_dimmed(dimmed)
         self.table.setEnabled(not dimmed)
 

@@ -102,6 +102,28 @@ def test_stale_graphs_are_dimmed_until_new_data_arrives(qtbot) -> None:
     assert not panel.is_stale
 
 
+def test_dimming_is_drawn_by_the_plots_themselves(qtbot) -> None:
+    # A widget effect leaves an OpenGL plot blank, so the plots must not have one.
+    panel = AnalysisPanel()
+    qtbot.addWidget(panel)
+    panel.resize(600, 400)
+    panel.show()
+    time = np.linspace(0.0, 0.01, 5)
+    zeros = np.zeros(5)
+    panel.set_branch("R1", time, BranchResult(zeros, zeros, zeros, zeros))
+
+    def corner() -> str:
+        return panel.plots.grab().toImage().pixelColor(4, 4).name()
+
+    fresh = corner()
+    panel.set_stale("Recalculating…")
+
+    assert panel.plots.graphicsEffect() is None
+    assert corner() == "#d6d6d6"
+    panel.set_branch("R1", time, BranchResult(zeros, zeros, zeros, zeros))
+    assert corner() == fresh == "#ffffff"
+
+
 def test_switching_views_catches_up_to_the_last_sample(qtbot) -> None:
     panel = AnalysisPanel()
     qtbot.addWidget(panel)
